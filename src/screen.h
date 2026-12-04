@@ -88,6 +88,32 @@ inline void purgeCpuCache()
   asm volatile("nop\nnop\nnop\nnop\nnop\nnop\nnop\nnop" ::: "memory");
 #endif
 }
+/** @brief Reads a flag the other CPU writes, through the 0x20000000 cache-through
+ *  mirror: the two SH-2 caches don't snoop, so a cached read can stay stale. */
+inline bool readUncached(const volatile bool &flag)
+{
+  return *reinterpret_cast<const volatile bool *>(reinterpret_cast<uintptr_t>(&flag) | 0x20000000u);
+}
+
+/** @brief ITask whose master-side status reads bypass the cache. ResetTask() leaves
+ *  done/running's line in the master cache, so a cached IsDone() spin can miss the
+ *  slave's write until the line is evicted (0.7 s stalls on hardware, layout-dependent).
+ *  SRL feature/profiling has this fix; features/UTs doesn't. */
+class SlaveTask : public SRL::Types::ITask
+{
+public:
+  bool IsDone() override { return readUncached(this->done); }
+  bool IsRunning() override { return readUncached(this->running); }
+  bool ResetTask() override
+  {
+    if (!readUncached(this->running))
+    {
+      this->done = false;
+    }
+    return !readUncached(this->done);
+  }
+};
+
 /** @brief Store 4 / 2 pixels in one bus write (p 4- / 2-byte aligned). The playfield
  *  is write-through RAM, so every store costs a bus write. */
 #if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
@@ -123,8 +149,6 @@ void clearRPanel();
 void smokeScreen();
 /** @brief Copies the current VDP performance stats into the output structure. */
 void consumeScreenVdpPerfStats(ScreenVdpPerfStats *outStats);
-/** @brief Draws a thick line with two colours. */
-void drawThickLine(int x1, int y1, int x2, int y2, Canvas::Pixel color1, Canvas::Pixel color2, int width);
 /** @brief Draws a line into the given pixel buffer. */
 void drawLine(int x1, int y1, int x2, int y2, Canvas::Pixel color, int width, Canvas::Pixel *buf);
 /** @brief Draws a filled box into the given pixel buffer. */

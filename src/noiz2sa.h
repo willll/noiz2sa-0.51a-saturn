@@ -38,6 +38,11 @@ extern RandomGenerator *g_random;
 extern int status;
 extern int tick;
 
+// A game tick costs `interval`; each vblank adds INTERVAL_BASE. So 60 ticks/s,
+// down to 30 with many bullets (PC/GP32 slowdown, see moveFoes()).
+#define INTERVAL_BASE 16
+extern int interval;
+
 #define TITLE 0
 #define IN_GAME 1
 #define GAMEOVER 2

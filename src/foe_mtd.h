@@ -14,6 +14,12 @@
 
 #define FOE_ENEMY_POS_RATIO 1024
 
+// The game slows down above this many foes and bullets (PC/GP32 foe_mtd.h).
+#define DEFAULT_SPEED_DOWN_BULLETS_NUM 100
+#define EASY_SPEED_DOWN_BULLETS_NUM 80
+#define HARD_SPEED_DOWN_BULLETS_NUM 120
+extern int processSpeedDownBulletsNum;
+
 
 /** @brief Allocates the foe[] pool from LWRAM. Call exactly once at startup,
  *  before the first initFoes() call. Returns false (and logs fatal) on
@@ -21,8 +27,6 @@
 bool allocateFoePool();
 /** @brief Initialises foe state and allocators. */
 void initFoes();
-/** @brief Releases all foe state. */
-void closeFoes();
 /** @brief Advances all active foes and bullets. */
 void moveFoes();
 /** @brief Clears every foe and bullet from the field. */
@@ -35,8 +39,6 @@ void drawBulletsWake();
 void drawFoes();
 /** @brief Draws all active bullets. */
 void drawBullets();
-/** @brief Draws the debug overlay for foe bullets. */
-void drawBulletDebugOverlay();
 
 struct FoePressureStats {
   uint32_t foeCount;         // total active entities (foes + bullets)

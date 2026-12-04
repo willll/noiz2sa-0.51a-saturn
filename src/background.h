@@ -28,6 +28,8 @@ void setStageBackground(int stage);
 void moveBackground();
 /** @brief Draws the background layer. */
 void drawBackground();
+/** @brief Switches the background boards between filled and outline-only. */
+void toggleBackgroundOutlines();
 /** @brief Returns a debug bitmap hash for the background. */
 unsigned int getBackgroundDebugBitmapHash();
 /** @brief Returns the number of debug boards currently allocated. */

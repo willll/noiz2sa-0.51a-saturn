@@ -124,3 +124,24 @@ int vctDist(Vector *v1, Vector *v2) {
     return ay + (ax >> 1);
   }
 }
+
+bool vctTrailHitsPoint(const Vector *ppos, const Vector *pos, const Vector *target, int hitRadius)
+{
+  // PC computes hd = |s|^2 - ht^2 with ht = inab/inaa in (0,1) (it divides by inaa
+  // twice), so hd < r^2 reduces to |s|^2 <= r^2 for integer |s|^2.
+  const int sx = target->x - ppos->x;
+  const int sy = target->y - ppos->y;
+  if (absN(sx) > hitRadius || absN(sy) > hitRadius)
+  {
+    return false;
+  }
+  if (sx * sx + sy * sy > hitRadius * hitRadius)
+  {
+    return false;
+  }
+  const long long bx = (long long)pos->x - ppos->x;
+  const long long by = (long long)pos->y - ppos->y;
+  const long long inaa = bx * bx + by * by;
+  const long long inab = bx * sx + by * sy;
+  return inaa > 1 && inab > 0 && inab < inaa;
+}

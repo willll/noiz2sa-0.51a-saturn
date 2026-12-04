@@ -176,8 +176,16 @@ void showScore()
 
 void drawScore()
 {
+  static uint32_t sLastScoreDrawMs = 0;
   if (dsc == score)
     return;
+  // At most twice a second: a redraw clears the panel, redraws the digits and re-uploads
+  // the panel by DMA, which cost 2-3 ms a frame when the score changed every frame.
+  // dsc == -1 (showScore(), new game) still redraws at once.
+  const uint32_t nowMs = SDL_GetTicks();
+  if (dsc != -1 && nowMs - sLastScoreDrawMs < 500u)
+    return;
+  sLastScoreDrawMs = nowMs;
   dsc = score;
   clearLPanel();
   drawNum(score, 118 / SCREEN_DIVISOR, 24 / SCREEN_DIVISOR, 28, 16 * 1 - 12, 16 * 1 - 3);

@@ -1631,6 +1631,7 @@ private:
 
             case BulletMLNode::vanish:
                 runner_->doVanish();
+                end_ = true; // as PC (act_ = 0): a vanished bullet runs no more commands
                 return;
 
             default:

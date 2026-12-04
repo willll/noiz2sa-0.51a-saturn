@@ -84,3 +84,14 @@ int vctSize(Vector *v);
  * @return Distance between the vectors.
  */
 int vctDist(Vector *v1, Vector *v2);
+
+/**
+ * @brief Original Noiz2sa bullet-vs-ship test (moveFoes in PC foe.cc), in integers.
+ * @param ppos Start of the bullet's trail (its position a few ticks ago).
+ * @param pos Current bullet position.
+ * @param target Ship position.
+ * @param hitRadius Hit distance from ppos (PC: sqrt(SHIP_HIT_WIDTH) = 512).
+ * @return True when target is within hitRadius of ppos and projects strictly
+ *         inside the trail. A bullet that has not moved never hits.
+ */
+bool vctTrailHitsPoint(const Vector *ppos, const Vector *pos, const Vector *target, int hitRadius);

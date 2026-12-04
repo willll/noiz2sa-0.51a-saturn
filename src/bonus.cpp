@@ -179,12 +179,6 @@ static bool sStarsHanded = false;             ///< master: the slave owes this f
 static volatile bool sStarsDone = false;      ///< slave: set once they are in buf
 
 
-/** @brief Reads a flag the other CPU writes, bypassing this CPU's cache. */
-static inline bool readUncached(const volatile bool &flag)
-{
-  return *reinterpret_cast<const volatile bool *>(reinterpret_cast<uintptr_t>(&flag) | 0x20000000u);
-}
-
 /** @brief Forgets recorded boxes (new game or title: none from before). */
 static void resetStarRecord()
 {

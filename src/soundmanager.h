@@ -28,5 +28,6 @@ void stopMusic();
  * @param idx Chunk index.
  */
 void playChunk(int idx);
+void changeSfxVolume(int delta);
 /** @brief Advances sound playback state for the current frame. */
 void soundTick();

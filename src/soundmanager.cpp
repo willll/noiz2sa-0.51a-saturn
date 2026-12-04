@@ -22,10 +22,11 @@
 #include "soundmanager.h"
 
 static int useAudio = 0;
-static int currentMusicIdx = -1;
+static int sfxVolume = 7; // Ponesound PCM volume, 0 (mute) to 7
 
-#define MUSIC_NUM 9
+#define MUSIC_NUM 7
 
+// Track numbers follow the order of cd/music/tracklist.
 const uint8_t musicTrackMap[MUSIC_NUM] = {
   2,  // stg0 -> Track 2
   3,  // stg1 -> Track 3
@@ -33,9 +34,7 @@ const uint8_t musicTrackMap[MUSIC_NUM] = {
   5,  // stg3 -> Track 5
   6,  // stg4 -> Track 6
   7,  // stg5 -> Track 7
-  8,  // stg00 -> Track 8
-  9,  // Hydraulic_Maw (Loading) -> Track 9
-  10  // Avert_Collision (Unused) -> Track 10
+  8   // stg00 -> Track 8
 };
 
 #define CHUNK_NUM 7
@@ -129,7 +128,6 @@ void closeSound() {
 #endif
 
   useAudio = 0;
-  currentMusicIdx = -1;
   SRL::Logger::LogDebug("[SOUND] closeSound: Audio closed");
 }
 
@@ -142,45 +140,18 @@ void loadSounds() {
   SRL::Logger::LogDebug("[SOUND] loadSounds: sound disabled at compile time");
   return;
 #else
-  SRL::Cd::ChangeDir((char *)nullptr);
-  SRL::Cd::ChangeDir("SOUNDS");
-
   SRL::Logger::LogDebug("[CDDA] stop backend=Ponesound");
-  int availableChunks = 0;
 
-  // Phase 1: only validate PCM assets at startup.
-  // Actual PCM registration is deferred until first use to avoid M68K
-  // pcmCtrl readiness races during boot.
+  // Phase 1: reset the chunk table. Phase 3 opens each file itself and skips a missing one.
   for (int i = 0; i < CHUNK_NUM; i++) {
     chunk[i] = -1;
     chunkInvalidWarned[i] = false;
-    char name[32];
-    snprintf(name, sizeof(name), "%s.PCM", chunkName[i]);
-    SRL::Logger::LogDebug("[SOUND] loadSounds (Ponesound): Loading %s", name);
-
-    SRL::Cd::File file(name);
-    if (!file.Open()) {
-      SRL::Logger::LogWarning("[SOUND] loadSounds (Ponesound): Failed to open %s", name);
-      continue;
-    }
-
-    const int32_t rawSize = file.Size.Bytes;
-    file.Close();
-
-    if (rawSize <= 0) {
-      SRL::Logger::LogWarning("[SOUND] loadSounds (Ponesound): Invalid size for %s (%d)", name, rawSize);
-      continue;
-    }
-
-    availableChunks++;
-    SRL::Logger::LogDebug("[SOUND] loadSounds (Ponesound): Found %s size=%d", name, rawSize);
   }
-
-  SRL::Cd::ChangeDir((char *)nullptr);
 
   // Phase 2: start Ponesound driver once.
   if (!ponesoundDriverInitialized) {
     SRL::Logger::LogDebug("[SOUND] Initializing Ponesound driver (deferred)");
+    SRL::Cd::ChangeDir((char *)nullptr); // SDRV.BIN is in the CD root; sprite loading leaves us in IMAGES
     SRL::Ponesound::Sound::Driver::Initialize(SRL::Ponesound::ADXMode::ADX2304);
     SRL::Ponesound::Sound::Driver::SetTickEnabled(true);
     SRL::Ponesound::CD::SetVolume(7);
@@ -286,7 +257,6 @@ void playMusic(int idx) {
   SRL::Logger::LogInfo("[CDDA] backend=Ponesound play track=%u loop=1", (unsigned int)track);
   SRL::Ponesound::CD::PlaySingle(track, true);
 #endif
-  currentMusicIdx = idx;
 }
 
 void preloadChunksNow() {
@@ -330,7 +300,6 @@ void fadeMusic() {
   SRL::Logger::LogInfo("[CDDA] fadeMusic backend=Ponesound stop");
   SRL::Ponesound::CD::Stop();
 #endif
-  currentMusicIdx = -1;
 }
 
 /** @brief Stops the currently playing music track immediately. */
@@ -343,7 +312,6 @@ void stopMusic() {
   SRL::Logger::LogInfo("[CDDA] stopMusic backend=Ponesound stop");
   SRL::Ponesound::CD::Stop();
 #endif
-  currentMusicIdx = -1;
 }
 
 /** @brief Plays a sound effect chunk. */
@@ -368,8 +336,17 @@ void playChunk(int idx) {
   }
   SRL::Ponesound::Sound::Driver::SetTickEnabled(true);
   SRL::Logger::LogDebug("[SOUND] playChunk idx=%d id=%d", idx, chunk[idx]);
-  SRL::Ponesound::Pcm::Play(chunk[idx], SRL::Ponesound::PlayMode::Volatile, 7);
+  if (sfxVolume == 0) return;
+  SRL::Ponesound::Pcm::Play(chunk[idx], SRL::Ponesound::PlayMode::Volatile, sfxVolume);
 #endif
+}
+
+/** @brief Raises or lowers the sound-effect volume (0-7) and plays a sample at the new level. */
+void changeSfxVolume(int delta) {
+  sfxVolume += delta;
+  if (sfxVolume < 0) sfxVolume = 0;
+  if (sfxVolume > 7) sfxVolume = 7;
+  playChunk(5); // BONUS: lets the player hear the new level
 }
 
 /** @brief Advances sound driver state once per frame. */

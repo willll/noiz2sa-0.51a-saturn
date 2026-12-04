@@ -27,6 +27,7 @@ static void *backgroundLayerVram = nullptr;
 static int backgroundLayerVramSize = 0;
 static uint16_t *backgroundBuffer = nullptr;
 static bool backgroundUploadLogged = false;
+static bool sBgOutlineOnly = false; // boards drawn as outlines, no fill
 static constexpr int BACKGROUND_BITMAP_WIDTH = 512;
 static constexpr int BACKGROUND_BITMAP_HEIGHT = 256;
 static constexpr int BACKGROUND_SCREEN_X = (SCREEN_WIDTH - LAYER_WIDTH) / 2;
@@ -140,8 +141,10 @@ static int collectBackgroundRects(
   return count;
 }
 
-/** @brief Renders rows [y0, y1) of the background bitmap from collected rectangles. */
-static void renderBackgroundRectRows(const BackgroundRect *rects, int count, uint16_t *dst, int y0, int y1)
+/** @brief Renders rows [y0, y1) of the background bitmap from collected rectangles.
+ *  outlineOnly leaves board insides empty, so boards underneath stay visible. */
+static void renderBackgroundRectRows(const BackgroundRect *rects, int count, uint16_t *dst, int y0, int y1,
+                                     bool outlineOnly)
 {
   for (int i = y0 * LAYER_WIDTH; i < y1 * LAYER_WIDTH; i++)
   {
@@ -167,7 +170,8 @@ static void renderBackgroundRectRows(const BackgroundRect *rects, int count, uin
       else
       {
         line[0] = borderColor;
-        fillBackgroundSpan(line + 1, rc.width - 2, fillColor);
+        if (!outlineOnly)
+          fillBackgroundSpan(line + 1, rc.width - 2, fillColor);
         line[rc.width - 1] = borderColor;
       }
     }
@@ -190,7 +194,7 @@ static void renderBackgroundBitmap(
     uint16_t *dst)
 {
   sBgRectCount = collectBackgroundRects(srcBoard, srcBoardRepx, srcBoardRepy, srcBoardRepXn, srcBoardRepYn, sBgRects);
-  renderBackgroundRectRows(sBgRects, sBgRectCount, dst, 0, LAYER_HEIGHT);
+  renderBackgroundRectRows(sBgRects, sBgRectCount, dst, 0, LAYER_HEIGHT, sBgOutlineOnly);
 }
 
 /** @brief Copies a rendered background bitmap into the VDP2 bitmap container.
@@ -218,7 +222,7 @@ static constexpr int kBgBands = 8;
 static constexpr int kBgCopyStep = kBgBands;
 static_assert(LAYER_HEIGHT % kBgBands == 0, "background bands must tile the layer");
 
-class BackgroundRenderTask : public SRL::Types::ITask
+class BackgroundRenderTask : public SlaveTask
 {
 public:
   /** @brief Captures the board state for the next render cycle. */
@@ -238,6 +242,7 @@ public:
     snapshotBoardRepYn = srcBoardRepYn;
     targetBuffer = dst;
     targetVram = vram;
+    outlineOnly = sBgOutlineOnly; // per cycle, so all bands of one bitmap match
   }
 
   /** @brief Selects what the next run does: a band index, kBgCopyStep, or -1 (none). */
@@ -262,7 +267,8 @@ protected:
                                               snapshotBoardRepXn, snapshotBoardRepYn, sBgRects);
       }
       const int bandRows = LAYER_HEIGHT / kBgBands;
-      renderBackgroundRectRows(sBgRects, sBgRectCount, targetBuffer, step * bandRows, (step + 1) * bandRows);
+      renderBackgroundRectRows(sBgRects, sBgRectCount, targetBuffer, step * bandRows, (step + 1) * bandRows,
+                               outlineOnly);
     }
     else if (targetBuffer != nullptr && step == kBgCopyStep && targetVram != nullptr)
     {
@@ -280,6 +286,7 @@ private:
   uint16_t *targetBuffer = nullptr;
   void *targetVram = nullptr;
   int step = 0;
+  bool outlineOnly = false;
 };
 
 static BackgroundRenderTask backgroundRenderTask;
@@ -624,6 +631,12 @@ void setStageBackground(int bn)
   refreshBackgroundBitmap();
 }
 
+/** @brief Switches between filled and outline-only boards; the next background cycle shows it. */
+void toggleBackgroundOutlines()
+{
+  sBgOutlineOnly = !sBgOutlineOnly;
+}
+
 /** @brief Advances the background animation and update cadence. */
 void moveBackground()
 {
@@ -639,14 +652,14 @@ void moveBackground()
     bd->x &= (boardRepx - 1);
     bd->y &= (boardRepy - 1);
   }
-
-  stepBackgroundPipeline();
 }
 
 /** @brief Draws the current background state to the screen. */
 void drawBackground()
 {
-  // Nothing to do on the master: the slave pipeline copies finished bitmaps to VRAM.
+  // Once per drawn frame (a frame can run several ticks): the slave renders and
+  // copies finished bitmaps to VRAM.
+  stepBackgroundPipeline();
 }
 
 /** @brief Returns a hash of the current background bitmap for debugging. */

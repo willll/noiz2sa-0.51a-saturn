@@ -63,7 +63,7 @@ set(SRL_MAX_CD_RETRIES "5" CACHE STRING "Maximum CD retries" FORCE)
 # Display configuration
 option(SRL_HIGH_RES "Enable high resolution mode" OFF)
 # -2: at least 2 vblanks per frame (30 fps cap; slower frames are not held to 20).
-# The game advances one tick per frame, so faster frames sped the game up.
+# Game speed does not depend on it: each frame runs the ticks due (60 per second, at most 2 per frame).
 set(SRL_FRAMERATE "-2" CACHE STRING "VBlanks per frame: N fixed, -N at least N, 0 = every vblank")
 set(SRL_MODE "NTSC" CACHE STRING "Video mode: NTSC or PAL")
 
@@ -141,7 +141,6 @@ add_compile_definitions(NOIZ2SA_TEST_MENU_AUTOSELECT=${NOIZ2SA_TEST_MENU_AUTOSEL
 set(NOIZ2SA_SCREEN_DIVISOR "2" CACHE STRING "Screen render divisor (1=full, 2=half, 4=quarter)")
 set_property(CACHE NOIZ2SA_SCREEN_DIVISOR PROPERTY STRINGS 1 2 4)
 option(NOIZ2SA_DISABLE_DOUBLE_BUFFER "Disable frame synchronize/swap pacing" OFF)
-option(NOIZ2SA_REFRESH_ONLY_SYNC "Use input-refresh-only frame sync path (bypass slSynch/SRL sync calls)" OFF)
 option(NOIZ2SA_PERF_MODE "Enable performance mode (disables non-essential draws for benchmarking)" OFF)
 option(NOIZ2SA_BULLETML_STARTUP_ONLY_POLICY "Enable startup-only BulletML runtime allocation policy" OFF)
 option(NOIZ2SA_REFRESH_ONLY_SKIP_SOUND_TICK "Skip per-frame soundTick() in refresh-only sync builds" OFF)
@@ -354,12 +353,6 @@ else()
     add_compile_definitions(NOIZ2SA_DISABLE_DOUBLE_BUFFER=0)
 endif()
 
-if(NOIZ2SA_REFRESH_ONLY_SYNC)
-    add_compile_definitions(NOIZ2SA_REFRESH_ONLY_SYNC=1)
-else()
-    add_compile_definitions(NOIZ2SA_REFRESH_ONLY_SYNC=0)
-endif()
-
 if(NOIZ2SA_PERF_MODE)
     add_compile_definitions(NOIZ2SA_PERF_MODE=1)
 else()
@@ -536,6 +529,10 @@ if(SRL_MALLOC_METHOD STREQUAL "TLSF")
     set(TLSF_SOURCE "${SRL_MODULES_DIR}/tlsf/tlsf.c")
     if(EXISTS "${TLSF_SOURCE}")
         list(APPEND SOURCES_SGL_SYSTEM "${TLSF_SOURCE}")
+        # As shared.mk: without the define SRL falls back to SimpleMalloc, whose
+        # first-fit scan made boot (thousands of BulletML allocs) take ~45 s.
+        add_compile_definitions(USE_TLSF_ALLOCATOR)
+        include_directories("${SRL_MODULES_DIR}/tlsf")
         message(STATUS "Using TLSF memory allocator")
     else()
         message(WARNING "TLSF requested but source not found: ${TLSF_SOURCE}")

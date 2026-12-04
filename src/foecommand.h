@@ -18,6 +18,20 @@ struct foe;  // Forward declaration
 #include "bulletml_binary/bulletmlparser_blb.hpp"
 #include "bulletml_binary/bulletmlrunner.hpp"
 
+/** @brief Converts a fixed-point value to a legacy integer scaled by the given factor. */
+inline int fxpToLegacyScaledInt(Fxp value, int scale)
+{
+  // PC truncates toward zero ((int) cast). The 1/32 bias absorbs Fxp error,
+  // so 0.01 * 400 (3.998 in Fxp) still gives 4 like PC's double.
+  // shortcut: a PC result within 1/32 below an integer rounds up; never seen to matter.
+  const int64_t scaledRaw = static_cast<int64_t>(value.RawValue()) * scale;
+  if (scaledRaw >= 0)
+  {
+    return static_cast<int>((scaledRaw + 0x800) >> 16);
+  }
+  return -static_cast<int>(((-scaledRaw) + 0x800) >> 16);
+}
+
 class FoeCommand : public BulletMLRunner {
  public:
   /** @brief Creates a command runner bound to a BulletML parser. */
@@ -68,7 +82,6 @@ FoeCommand* createFoeCommand(BulletMLParserBLB* parser, struct foe* f);
 FoeCommand* createFoeCommand(BulletMLState* state, struct foe* f);
 void destroyFoeCommand(FoeCommand*& cmd);
 void preallocateFoeCommandPool(std::size_t count);
-void releaseFoeCommandPool();
 std::size_t getFoeCommandCachedCount();
 
 

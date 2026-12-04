@@ -7,6 +7,7 @@
 #include "../../src/SDL/SDL.h"
 #include "../../src/degutil.h"
 #include "../../src/vector.h"
+#include "../../src/foecommand.h"
 
 // ---------------------------------------------------------------------------
 // FPS counter arithmetic helpers
@@ -28,8 +29,6 @@ struct RealtimeFpsState
   uint32_t windowStartMs;
   uint32_t renderedFrames;
   bool initialized;
-  uint32_t syncCount;
-  uint32_t lastRenderSyncCount;
 };
 
 static uint32_t updateRealtimeFps(RealtimeFpsState &state, uint32_t nowMs)
@@ -43,21 +42,11 @@ static uint32_t updateRealtimeFps(RealtimeFpsState &state, uint32_t nowMs)
 
   state.renderedFrames++;
   const uint32_t elapsedMs = nowMs - state.windowStartMs;
-  const uint32_t syncElapsed = state.syncCount - state.lastRenderSyncCount;
-  if (syncElapsed > 0u)
-  {
-    state.lastRenderSyncCount = state.syncCount;
-  }
-
   if (elapsedMs >= 500u)
   {
     state.fpsTimes100 = (uint32_t)(((unsigned long long)state.renderedFrames * 100000ull) / elapsedMs);
     state.windowStartMs = nowMs;
     state.renderedFrames = 0;
-  }
-  else if (elapsedMs == 0u && state.fpsTimes100 == 0u && syncElapsed > 0u)
-  {
-    state.fpsTimes100 = 6000u / syncElapsed;
   }
 
   return state.fpsTimes100;
@@ -87,50 +76,27 @@ static bool shotHitsFoeSwept(const Vector &foePos,
   return shotHitsFoe(foePos, shotPos, foeScanSize, shotScanHeight);
 }
 
-static bool movingBulletHitsShip(const Vector &bulletPos,
-                                 const Vector &bulletPrevPos,
-                                 const Vector &shipPos,
-                                 int shipHitWidth)
+// PC 0.52 foe.cc moveFoes() bullet-vs-ship test, verbatim (float math).
+static bool pcBulletHitsShip(Vector pos, Vector ppos, Vector shipPos)
 {
-  const int startX = bulletPrevPos.x;
-  const int startY = bulletPrevPos.y;
-  const int deltaX = bulletPos.x - bulletPrevPos.x;
-  const int deltaY = bulletPos.y - bulletPrevPos.y;
-  const int targetX = shipPos.x;
-  const int targetY = shipPos.y;
-  const long long lengthSquared = (long long)deltaX * (long long)deltaX +
-                                  (long long)deltaY * (long long)deltaY;
-
-  if (lengthSquared <= 1)
+  Vector bmv = pos, sofs;
+  float ht, hd, inab, inaa;
+  vctSub(&bmv, &ppos);
+  inaa = (float)bmv.x * bmv.x + (float)bmv.y * bmv.y;
+  if (inaa > 1.0f)
   {
-    const long long pointX = (long long)targetX - (long long)startX;
-    const long long pointY = (long long)targetY - (long long)startY;
-    return (pointX * pointX + pointY * pointY) <= (long long)shipHitWidth;
+    sofs = shipPos;
+    vctSub(&sofs, &ppos);
+    inab = (float)bmv.x * sofs.x + (float)bmv.y * sofs.y;
+    ht = inab / inaa;
+    if (ht > 0.0f && ht < 1.0f)
+    {
+      hd = ((float)sofs.x * sofs.x + (float)sofs.y * sofs.y) - inab * inab / inaa / inaa;
+      if (hd >= 0 && hd < 512 * 512)
+        return true;
+    }
   }
-
-  const long long dot = ((long long)targetX - (long long)startX) * (long long)deltaX +
-                        ((long long)targetY - (long long)startY) * (long long)deltaY;
-  long long tFp = (dot << 16) / lengthSquared;
-  if (tFp < 0)
-  {
-    tFp = 0;
-  }
-  else if (tFp > (1LL << 16))
-  {
-    tFp = (1LL << 16);
-  }
-
-  const long long nearestX = (long long)startX + (((long long)deltaX * tFp) >> 16);
-  const long long nearestY = (long long)startY + (((long long)deltaY * tFp) >> 16);
-  const long long distX = (long long)targetX - nearestX;
-  const long long distY = (long long)targetY - nearestY;
-  return (distX * distX + distY * distY) <= (long long)shipHitWidth;
-}
-
-static bool shouldDestroyShipNow(int status)
-{
-  // Invincibility has been removed; only in-game state can consume a life.
-  return status == 1;
+  return false;
 }
 
 static SRL_Surface makeTestSurface(int width, int height)
@@ -210,16 +176,6 @@ template <typename LegacyFp>
 static int legacyScaledSpeed(LegacyFp speed, int rate)
 {
   return legacyIntFromFloatType(speed * static_cast<LegacyFp>(rate));
-}
-
-static int migratedScaledSpeed(Fxp speed, int rate)
-{
-  const int64_t scaledRaw = static_cast<int64_t>(speed.RawValue()) * rate;
-  if (scaledRaw >= 0)
-  {
-    return static_cast<int>((scaledRaw + 0x8000) >> 16);
-  }
-  return -static_cast<int>(((-scaledRaw) + 0x8000) >> 16);
 }
 
 static Fxp migratedDirectionDegreesFromIndex(int direction)
@@ -356,79 +312,43 @@ MU_TEST(test_shotHitsFoeSwept_tunneling)
   mu_check(!shotHitsFoeSwept(foe, shotMissY, 14000, foeScan, shotScanHeight, shotScanHalfWidth));
 }
 
-MU_TEST(test_movingBulletHitsShip_full_coverage)
+static bool trailHits(Vector prev, Vector cur, Vector ship)
 {
-  const int shipHitWidth = 512 * 512;
-
-  // Ship on the segment.
-  Vector prev{0, 0};
-  Vector cur{1000, 0};
-  Vector ship{200, 0};
-  mu_check(movingBulletHitsShip(cur, prev, ship, shipHitWidth));
-
-  // Zero-length motion falls back to point-hit.
-  prev = {0, 0};
-  cur = {0, 0};
-  ship = {200, 0};
-  mu_check(movingBulletHitsShip(cur, prev, ship, shipHitWidth));
-
-  // Ship far from segment should miss.
-  prev = {1000, 0};
-  cur = {2000, 0};
-  ship = {500, 600};
-  mu_check(!movingBulletHitsShip(cur, prev, ship, shipHitWidth));
-
-  // Ship beyond segment endpoint should miss.
-  prev = {0, 0};
-  cur = {1000, 0};
-  ship = {2600, 0};
-  mu_check(!movingBulletHitsShip(cur, prev, ship, shipHitWidth));
-
-  // Parallel pass outside hit radius should miss.
-  prev = {-2000, 1000};
-  cur = {2000, 1000};
-  ship = {0, 0};
-  mu_check(!movingBulletHitsShip(cur, prev, ship, shipHitWidth));
-
-  // Endpoint contact should count.
-  prev = {0, 0};
-  cur = {1000, 0};
-  ship = {0, 200};
-  mu_check(movingBulletHitsShip(cur, prev, ship, shipHitWidth));
-
-  // End endpoint contact should also count.
-  prev = {0, 0};
-  cur = {1000, 0};
-  ship = {1000, 200};
-  mu_check(movingBulletHitsShip(cur, prev, ship, shipHitWidth));
-
-  // Segment-middle proximity: catches cases missed by ppos-centered checks.
-  prev = {-2000, 0};
-  cur = {2000, 0};
-  ship = {0, 300};
-  mu_check(movingBulletHitsShip(cur, prev, ship, shipHitWidth));
-
-  // Just outside hit radius should miss.
-  prev = {0, 0};
-  cur = {1000, 0};
-  ship = {300, 520};
-  mu_check(!movingBulletHitsShip(cur, prev, ship, shipHitWidth));
-
-  prev = {120000, 70000};
-  cur = {121200, 70000};
-  ship = {120600, 70100};
-  mu_check(movingBulletHitsShip(cur, prev, ship, shipHitWidth));
+  return vctTrailHitsPoint(&prev, &cur, &ship, 512);
 }
 
-MU_TEST(test_destroyShip_no_invincibility_behavior)
+MU_TEST(test_bulletHitsShip_matches_pc)
 {
-  const int TITLE = 0;
-  const int IN_GAME = 1;
-  const int GAMEOVER = 2;
+  // Near the trail start (ppos), ahead of it: hit.
+  mu_check(trailHits({0, 0}, {1000, 0}, {200, 0}));
+  // A bullet that has not moved never hits.
+  mu_check(!trailHits({0, 0}, {0, 0}, {200, 0}));
+  // PC only tests around ppos: the bullet head itself does not hit.
+  mu_check(!trailHits({0, 0}, {1000, 0}, {1000, 0}));
+  // Behind or exactly on ppos: no hit.
+  mu_check(!trailHits({0, 0}, {1000, 0}, {-200, 0}));
+  mu_check(!trailHits({0, 0}, {1000, 0}, {0, 0}));
+  // Radius edge: |s|^2 = 262004 hits, 263009 misses.
+  mu_check(trailHits({0, 0}, {1000, 0}, {100, 502}));
+  mu_check(!trailHits({0, 0}, {1000, 0}, {100, 503}));
+  // Large coordinates and a trail longer than 32-bit squares allow.
+  mu_check(trailHits({120000, 70000}, {121200, 70000}, {120300, 70100}));
+  mu_check(trailHits({0, 0}, {60000, 60000}, {300, 300}));
 
-  mu_check(!shouldDestroyShipNow(TITLE));
-  mu_check(shouldDestroyShipNow(IN_GAME));
-  mu_check(!shouldDestroyShipNow(GAMEOVER));
+  // Same answer as the PC float code over a grid around a few trails.
+  const Vector trails[][2] = {
+      {{0, 0}, {1000, 0}}, {{0, 0}, {300, -700}}, {{5000, 5000}, {4990, 5400}}, {{0, 0}, {1, 1}}};
+  for (const auto &t : trails)
+  {
+    for (int y = -700; y <= 700; y += 35)
+    {
+      for (int x = -700; x <= 700; x += 35)
+      {
+        const Vector ship{t[0].x + x, t[0].y + y};
+        mu_check(trailHits(t[0], t[1], ship) == pcBulletHitsShip(t[1], t[0], ship));
+      }
+    }
+  }
 }
 
 template <typename LegacyFp>
@@ -472,12 +392,14 @@ static void assertSpeedAccelParity()
   const int rate = 400;
   const double samples[] = {
       -8.75, -4.5, -2.25, -1.99, -1.5, -0.99, -0.5, -0.01,
-      0.0, 0.01, 0.5, 0.99, 1.5, 1.99, 2.25, 4.5, 8.75};
+      0.0, 0.01, 0.5, 0.99, 1.5, 1.99, 2.25, 4.5, 8.75,
+      // x400 has a fraction >= 0.5: PC truncates, rounding would differ.
+      0.0045, 1.0045, 2.3345, -1.0045, -2.3345};
 
   for (unsigned i = 0; i < sizeof(samples) / sizeof(samples[0]); ++i)
   {
     const LegacyFp speed = static_cast<LegacyFp>(samples[i]);
-    mu_assert_int_eq(legacyScaledSpeed(speed, rate), migratedScaledSpeed(fxpFromDouble(samples[i]), rate));
+    mu_assert_int_eq(legacyScaledSpeed(speed, rate), fxpToLegacyScaledInt(fxpFromDouble(samples[i]), rate));
   }
 }
 
@@ -827,7 +749,7 @@ MU_TEST(test_fps_display_zero_fpstimes100)
 
 MU_TEST(test_realtime_fps_updates_from_elapsed_ms_window)
 {
-  RealtimeFpsState s{0u, 0u, 0u, true, 0u, 0u};
+  RealtimeFpsState s{0u, 0u, 0u, true};
 
   for (int i = 0; i < 29; ++i)
   {
@@ -841,7 +763,7 @@ MU_TEST(test_realtime_fps_updates_from_elapsed_ms_window)
 
 MU_TEST(test_realtime_fps_window_start_zero_not_reinitialized)
 {
-  RealtimeFpsState s{0u, 0u, 0u, true, 0u, 0u};
+  RealtimeFpsState s{0u, 0u, 0u, true};
 
   for (int i = 0; i < 29; ++i)
   {
@@ -853,19 +775,9 @@ MU_TEST(test_realtime_fps_window_start_zero_not_reinitialized)
   mu_assert_int_eq(6000u, s.fpsTimes100);
 }
 
-MU_TEST(test_realtime_fps_sync_fallback_when_ticks_stalled)
-{
-  RealtimeFpsState s{0u, 0u, 0u, true, 0u, 0u};
-
-  s.syncCount = 1u;
-  updateRealtimeFps(s, 0u);
-
-  mu_assert_int_eq(6000u, s.fpsTimes100);
-}
-
 MU_TEST(test_realtime_fps_preserves_nonzero_until_next_window)
 {
-  RealtimeFpsState s{6000u, 500u, 0u, true, 0u, 0u};
+  RealtimeFpsState s{6000u, 500u, 0u, true};
 
   updateRealtimeFps(s, 750u);
   mu_assert_int_eq(6000u, s.fpsTimes100);
@@ -873,7 +785,7 @@ MU_TEST(test_realtime_fps_preserves_nonzero_until_next_window)
 
 MU_TEST(test_realtime_fps_recomputes_on_later_window)
 {
-  RealtimeFpsState s{6000u, 500u, 0u, true, 0u, 0u};
+  RealtimeFpsState s{6000u, 500u, 0u, true};
 
   for (int i = 0; i < 9; ++i)
   {
@@ -895,7 +807,6 @@ MU_TEST_SUITE(fps_test_suite)
   MU_RUN_TEST(test_fps_display_zero_fpstimes100);
   MU_RUN_TEST(test_realtime_fps_updates_from_elapsed_ms_window);
   MU_RUN_TEST(test_realtime_fps_window_start_zero_not_reinitialized);
-  MU_RUN_TEST(test_realtime_fps_sync_fallback_when_ticks_stalled);
   MU_RUN_TEST(test_realtime_fps_preserves_nonzero_until_next_window);
   MU_RUN_TEST(test_realtime_fps_recomputes_on_later_window);
 }
@@ -910,8 +821,7 @@ MU_TEST_SUITE(collision_test_suite)
   MU_RUN_TEST(test_vctSize);
   MU_RUN_TEST(test_shotHitsFoe_boundaries);
   MU_RUN_TEST(test_shotHitsFoeSwept_tunneling);
-  MU_RUN_TEST(test_movingBulletHitsShip_full_coverage);
-  MU_RUN_TEST(test_destroyShip_no_invincibility_behavior);
+  MU_RUN_TEST(test_bulletHitsShip_matches_pc);
   MU_RUN_TEST(test_fxp_foecommand_direction_wrapped_matches_legacy_float_and_double);
   MU_RUN_TEST(test_fxp_foecommand_direction_signed_matches_legacy_float_and_double);
   MU_RUN_TEST(test_fxp_foecommand_speed_and_accel_match_legacy_float_and_double);

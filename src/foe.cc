@@ -36,7 +36,7 @@
 
 #define FOE_MAX 512
 #define FOE_TYPE_MAX 4
-#define SHIP_HIT_WIDTH (512 * 512)
+#define SHIP_HIT_RADIUS 512 // PC: SHIP_HIT_WIDTH 512*512
 
 // foe[] (42KB) is allocated once at startup rather than as a static array, so
 // it can fall back to LWRAM when HWRAM is tight (see allocateFoePool()).
@@ -45,13 +45,9 @@ static int foeActiveIndices[FOE_MAX];
 static int foeActivePos[FOE_MAX];
 static int foeActiveCount = 0;
 int foeCnt, enNum[FOE_TYPE_MAX];
+int processSpeedDownBulletsNum = DEFAULT_SPEED_DOWN_BULLETS_NUM;
 
-static unsigned long bulletSpawnedActive = 0;
-static unsigned long bulletSpawnedNormal = 0;
-static unsigned long bulletSpawnFailed = 0;
 static unsigned long foeSpawnCapped = 0;
-static unsigned long bulletRemovedOffscreen = 0;
-static unsigned long bulletRemovedHitShip = 0;
 
 // Per-frame pressure snapshot — read and zeroed by consumeFoePressureStats() each loop.
 static uint32_t sFrameFoeCount = 0;
@@ -99,7 +95,7 @@ static constexpr int kMaxTotalProjectiles = 420;
 static constexpr int kMaxNonBulletFoes = NOIZ2SA_MAX_NONBULLET_FOES;
 
 // Every spawn path checks these caps first, so the foe[] pool can never fill.
-static_assert(kMaxTotalProjectiles + kMaxNonBulletFoes <= FOE_MAX,
+static_assert(kMaxTotalProjectiles + kMaxNonBulletFoes + 1 <= FOE_MAX, // +1: the boss
               "foe[] pool must hold all capped projectiles and enemies");
 
 static int sLiveActiveBullets = 0;
@@ -190,64 +186,10 @@ static inline int scanToLayerY(int v)
   return (v >= 0) ? (int)((uint32_t)v / SCAN_HEIGHT * LAYER_HEIGHT >> 8) : asr8(v / SCAN_HEIGHT * LAYER_HEIGHT);
 }
 
-/** @brief Tests whether a bullet segment intersects the ship hit area. */
+/** @brief Tests whether a bullet hits the ship, exactly like the PC original. */
 static bool bulletHitsShip(const Foe *fe)
 {
-  // Use closest-point distance to the swept segment [ppos, pos].
-  // This prevents tunneling for fast bullets and includes endpoint contacts.
-  const int startX = fe->ppos.x;
-  const int startY = fe->ppos.y;
-  const int deltaX = fe->pos.x - fe->ppos.x;
-  const int deltaY = fe->pos.y - fe->ppos.y;
-  const int shipX = ship.pos.x;
-  const int shipY = ship.pos.y;
-
-  // Cheap exact reject before the 64-bit divide: the nearest point lies inside
-  // the segment's bounding box, so a ship more than the hit radius outside it
-  // on either axis cannot be hit.
-  const int kHitRadius = 512; // sqrt(SHIP_HIT_WIDTH)
-  const int minX = (deltaX < 0) ? fe->pos.x : startX;
-  const int maxX = (deltaX < 0) ? startX : fe->pos.x;
-  const int minY = (deltaY < 0) ? fe->pos.y : startY;
-  const int maxY = (deltaY < 0) ? startY : fe->pos.y;
-  if (shipX < minX - kHitRadius || shipX > maxX + kHitRadius ||
-      shipY < minY - kHitRadius || shipY > maxY + kHitRadius)
-  {
-    return false;
-  }
-
-  const long long lengthSquared = (long long)deltaX * (long long)deltaX +
-                                  (long long)deltaY * (long long)deltaY;
-
-  if (lengthSquared <= 1)
-  {
-    const long long pointX = (long long)shipX - (long long)startX;
-    const long long pointY = (long long)shipY - (long long)startY;
-    const long long distSq = pointX * pointX + pointY * pointY;
-    return distSq <= (long long)SHIP_HIT_WIDTH;
-  }
-
-  const long long dot = ((long long)shipX - (long long)startX) * (long long)deltaX +
-                        ((long long)shipY - (long long)startY) * (long long)deltaY;
-
-  const long long tFpMax = 1LL << 16;
-  long long tFp = (dot << 16) / lengthSquared;
-  if (tFp < 0)
-  {
-    tFp = 0;
-  }
-  else if (tFp > tFpMax)
-  {
-    tFp = tFpMax;
-  }
-
-  const long long nearestX = (long long)startX + (((long long)deltaX * tFp) >> 16);
-  const long long nearestY = (long long)startY + (((long long)deltaY * tFp) >> 16);
-  const long long distX = (long long)shipX - nearestX;
-  const long long distY = (long long)shipY - nearestY;
-  const long long distSq = distX * distX + distY * distY;
-
-  return distSq <= (long long)SHIP_HIT_WIDTH;
+  return vctTrailHitsPoint(&fe->ppos, &fe->pos, &ship.pos, SHIP_HIT_RADIUS);
 }
 
 /** @brief Removes a foe slot without destroying its command object. */
@@ -288,16 +230,13 @@ static void removeFoeForced(Foe *fe)
   }
 }
 
-/** @brief Removes a foe unless it is a boss entity. */
+/** @brief Removes a foe unless it is a boss entity. Called from doVanish() inside
+ *  fe->cmd->run(), so the command stays alive: moveFoes() destroys it after run(). */
 void removeFoe(Foe *fe)
 {
   if (fe->type == BOSS_TYPE)
     return;
   removeFoeForcedNoDeleteCmd(fe);
-  if (fe->cmd)
-  {
-    destroyFoeCommand(fe->cmd);
-  }
 }
 
 /** @brief Allocates the foe[] pool (HWRAM when it fits with headroom, else LWRAM).
@@ -348,28 +287,10 @@ void initFoes()
   {
     enNum[i] = 0;
   }
-  bulletSpawnedActive = 0;
-  bulletSpawnedNormal = 0;
-  bulletSpawnFailed = 0;
   foeSpawnCapped = 0;
-  bulletRemovedOffscreen = 0;
-  bulletRemovedHitShip = 0;
   sLiveActiveBullets = 0;
   sLiveNormalBullets = 0;
   sLiveBossActiveBullets = 0;
-}
-
-/** @brief Releases foe command resources. */
-void closeFoes()
-{
-  int i;
-  for (i = 0; i < foeActiveCount; i++)
-  {
-    Foe *fe = &(foe[foeActiveIndices[i]]);
-    if (fe->cmd)
-      destroyFoeCommand(fe->cmd);
-  }
-  releaseFoeCommandPool();
 }
 
 static int foeIdx = FOE_MAX;
@@ -404,7 +325,9 @@ Foe *addFoe(int x, int y, Fxp rank, int d, int spd, int type, int shield,
   // path re-labels the slot as a bullet only *after* addFoe() succeeds -
   // acceptable here, since denying a spawn while enemy count is already
   // high is the safe direction regardless of what type it becomes.
-  if (foeCnt >= kMaxNonBulletFoes)
+  // The boss is exempt: without it a boss scene never ends (endless insane
+  // mode keeps enemies across scenes); boss bullets have their own cap.
+  if (foeCnt >= kMaxNonBulletFoes && type != BOSS_TYPE)
   {
     foeSpawnCapped++;
     return nullptr;
@@ -452,7 +375,6 @@ Foe *addFoeBossActiveBullet(int x, int y, Fxp rank,
   if (sLiveBossActiveBullets >= kMaxBossActiveBullets ||
       totalProjectiles >= kMaxTotalProjectiles)
   {
-    bulletSpawnFailed++;
     return nullptr;
   }
 
@@ -473,7 +395,6 @@ void addFoeActiveBullet(Vector *pos, Fxp rank,
   if (sLiveActiveBullets >= kMaxActiveBullets ||
       totalProjectiles >= kMaxTotalProjectiles)
   {
-    bulletSpawnFailed++;
     destroyBulletMlState(state);
     return;
   }
@@ -481,14 +402,12 @@ void addFoeActiveBullet(Vector *pos, Fxp rank,
   Foe *fe = getNextFoe();
   if (!fe)
   {
-    bulletSpawnFailed++;
     destroyBulletMlState(state);
     return;
   }
   fe->cmd = createFoeCommand(state, fe);
   if (!fe->cmd)
   {
-    bulletSpawnFailed++;
     destroyBulletMlState(state);
     return;
   }
@@ -502,7 +421,6 @@ void addFoeActiveBullet(Vector *pos, Fxp rank,
   fe->cnt = 0;
   fe->color = color;
   markFoeSlotActive(fe);
-  bulletSpawnedActive++;
   sLiveActiveBullets++;
 }
 
@@ -512,14 +430,12 @@ void addFoeNormalBullet(Vector *pos, Fxp rank, int d, int spd, int color)
   if (sLiveNormalBullets >= kMaxNormalBullets ||
       totalProjectiles >= kMaxTotalProjectiles)
   {
-    bulletSpawnFailed++;
     return;
   }
 
   Foe *fe = getNextFoe();
   if (!fe)
   {
-    bulletSpawnFailed++;
     return;
   }
   fe->cmd = nullptr;
@@ -533,7 +449,6 @@ void addFoeNormalBullet(Vector *pos, Fxp rank, int d, int spd, int color)
   fe->cnt = 0;
   fe->color = color;
   markFoeSlotActive(fe);
-  bulletSpawnedNormal++;
   sLiveNormalBullets++;
 }
 
@@ -626,9 +541,13 @@ void moveFoes()
     sFoeUpdateCursor = 0;
   }
 
-  int i = sFoeUpdateCursor;
+  // Uncapped (all of gameplay): walk the list once from 0. A removal swaps the last,
+  // not yet moved, entry into slot i, so each foe moves once. A wrapping cursor would
+  // swap in one that already moved this tick (moved twice, another not at all).
+  const bool capped = updateBudget < foeActiveCount;
+  int i = capped ? sFoeUpdateCursor : 0;
   int processed = 0;
-  while (processed < updateBudget && foeActiveCount > 0)
+  while (foeActiveCount > 0 && (capped ? processed < updateBudget : i < foeActiveCount))
   {
     if (i >= foeActiveCount)
     {
@@ -681,21 +600,6 @@ void moveFoes()
           // fe->cmd->reset();
         }
       }
-      else if (fe->spc == FOE && !hasBulletMlAllocFailureLatched() && fe->cmd->isEnd())
-      {
-        destroyFoeCommand(fe->cmd);
-        fe->cmd = createFoeCommand(fe->parser, fe);
-        if (!fe->cmd)
-        {
-          removeFoeForced(fe);
-          continue;
-        }
-      }
-      // Iter J: Skip BulletML step for ACTIVE_BULLET and BOSS_ACTIVE_BULLET on odd ticks.
-      // FOE entities always run to ensure correct bullet-spawn timing.
-      const bool skipBulletML = ((fe->spc == ACTIVE_BULLET || fe->spc == BOSS_ACTIVE_BULLET) &&
-                                 (tick & 1) != 0);
-      if (!skipBulletML)
       {
         if (hasBulletMlAllocFailureLatched())
         {
@@ -829,17 +733,12 @@ void moveFoes()
 
       if (didHit)
       {
-        bulletRemovedHitShip++;
         destroyShip();
       }
     }
     if (fe->ppos.x < 0 || fe->ppos.x >= SCAN_WIDTH_8 ||
         fe->ppos.y < 0 || fe->ppos.y >= SCAN_HEIGHT_8)
     {
-      if (fe->spc == ACTIVE_BULLET || fe->spc == BULLET || fe->spc == BOSS_ACTIVE_BULLET)
-      {
-        bulletRemovedOffscreen++;
-      }
       removeFoeForced(fe);
       continue;
     }
@@ -848,6 +747,15 @@ void moveFoes()
   }
 
   sFoeUpdateCursor = (foeActiveCount > 0) ? (i % foeActiveCount) : 0;
+
+  // A game speed becomes slow as many bullets appears (PC/GP32 moveFoes()).
+  interval = INTERVAL_BASE;
+  if (!insane && foeNum > processSpeedDownBulletsNum)
+  {
+    interval += (foeNum - processSpeedDownBulletsNum) * INTERVAL_BASE / processSpeedDownBulletsNum;
+    if (interval > INTERVAL_BASE * 2)
+      interval = INTERVAL_BASE * 2;
+  }
 
 #if HW_DEBUG
   if (probeFoe)
@@ -1105,7 +1013,3 @@ void consumeFoePressureStats(FoePressureStats *outStats)
   sFrameNonBulletFoeCount = sFrameBossTypeFoeCount = 0;
 }
 
-void drawBulletDebugOverlay()
-{
-  // Keep hook available for future diagnostics, disabled by default.
-}

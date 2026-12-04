@@ -32,6 +32,8 @@ Ship ship;
 #define SHIP_SLOW_SPEED (640 / SCREEN_DIVISOR)
 #define SHIP_SLOW_DOWN (64 / SCREEN_DIVISOR)
 
+#define SHIP_INVINCIBLE_CNT_BASE 240
+
 /** @brief Initialises the player ship state. */
 void initShip()
 {
@@ -40,7 +42,9 @@ void initShip()
   ship.cnt = 0;
   ship.shotCnt = -1;
   ship.speed = SHIP_SPEED;
-  ship.invCnt = 0;
+  ship.invCnt = SHIP_INVINCIBLE_CNT_BASE * (100 - scene) / 100;
+  if (ship.invCnt < 0)
+    ship.invCnt = 0;
 }
 
 #define SHOT_INTERVAL 3
@@ -151,7 +155,8 @@ void moveShip()
   }
 
   ship.cnt++;
-  ship.invCnt = 0;
+  if (ship.invCnt > 0)
+    ship.invCnt--;
 }
 
 #define SHIP_DRAW_WIDTH (6 / SCREEN_DIVISOR)
@@ -163,10 +168,17 @@ void drawShip()
 {
   int x, y, d;
   int i;
+  int ic;
   x = (ship.pos.x / SCAN_WIDTH * LAYER_WIDTH) >> 8;
   y = (ship.pos.y / SCAN_HEIGHT * LAYER_HEIGHT) >> 8;
   d = (ship.cnt * 8) & (DIV / 8 - 1);
   d -= DIV / 4;
+  ic = ship.invCnt & 31;
+  if (ic > 0 && ic < 16)
+  {
+    drawBox(x, y, SHIP_DRAW_WIDTH, SHIP_DRAW_WIDTH, 16 * 2 - 1, 16 * 4 - 5, buf);
+    return;
+  }
   for (i = 0; i < 4; i++)
   {
     d &= (DIV - 1);
@@ -187,7 +199,7 @@ void drawShip()
 /** @brief Destroys the ship and triggers the appropriate transition. */
 void destroyShip()
 {
-  if (status != IN_GAME)
+  if (status != IN_GAME || ship.invCnt > 0)
   {
     return;
   }
@@ -207,7 +219,9 @@ void destroyShip()
   }
   else
   {
-    ship.invCnt = 0;
+    ship.invCnt = SHIP_INVINCIBLE_CNT_BASE * (100 - scene) / 100;
+    if (ship.invCnt < 0)
+      ship.invCnt = 0;
     clearFoesZako();
   }
 }

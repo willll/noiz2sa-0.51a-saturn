@@ -502,7 +502,4 @@ static inline void SDL_Delay(uint32_t ms) {
     }
 }
 
-// SDL_GameControllerOpen is defined in gamepad.cpp, declared in gamepad.h
-// Declare it here for files that include SDL.h before gamepad.h
-
 #endif // SDL_WRAPPER_H

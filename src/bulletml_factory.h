@@ -14,12 +14,6 @@ inline BulletMLParserBLB* createEmbeddedBulletMlParser(
   return lwnew BulletMLParserBLB(name, data, size);
 }
 
-/** @brief Creates a BulletML parser from a file path. */
-inline BulletMLParserBLB* createFileBulletMlParser(const char* name)
-{
-  return createPooledObject<BulletMLParserBLB>(name);
-}
-
 inline void destroyBulletMlParser(BulletMLParserBLB*& parser)
 {
   destroyPooledObject(parser);

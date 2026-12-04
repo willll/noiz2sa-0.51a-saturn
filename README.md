@@ -34,7 +34,9 @@ Sources:
 
 - D-Pad: Move ship (in game), navigate stage select (title)
 - A or B: Fire (in game), confirm/start stage (title)
-- L or R: Reserved (slowdown currently not implemented)
+- L or R: Slow down the ship (hold)
+- X / Y: Sound-effect volume down / up (not saved)
+- Z: Background boards filled or outlines only (not saved)
 - START: Pause / resume during gameplay
 
 Notes:

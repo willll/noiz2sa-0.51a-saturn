@@ -25,7 +25,7 @@ void initBarrages(int seed, Fxp startLevel, Fxp li);
 /** @brief Selects the active barrages for a stage/mid-stage state. */
 void setBarrages(Fxp level, int bm, int midMode);
 /** @brief Spawns regular bullets for the current barrage state. */
-void addBullets();
+void addBullets(bool allowSpawn = true);
 /** @brief Spawns boss bullets for the current barrage state. */
 void addBossBullet();
 /** @brief Backward-compatible alias for bossDestroyed(). */

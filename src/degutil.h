@@ -21,11 +21,6 @@ const int16_t SIN_TABLE_SIZE = 256;
 extern int sctbl[];
 
 /**
- * @brief Initialises the degree lookup tables.
- */
-void initDegutil();
-
-/**
  * @brief Returns a legacy direction index for the given vector.
  * @param x X component.
  * @param y Y component.

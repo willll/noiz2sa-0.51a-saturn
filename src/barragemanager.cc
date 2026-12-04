@@ -22,6 +22,7 @@
 
 #include "barragemanager.h"
 #include "foe.h"
+#include "foe_mtd.h"
 #include <srl_log.hpp>
 #include <srl_system.hpp>
 #include <srl_cd.hpp>
@@ -442,6 +443,7 @@ void initBarrages(int seed, Fxp startLevel, Fxp li) {
     }
   }
 
+  processSpeedDownBulletsNum = DEFAULT_SPEED_DOWN_BULLETS_NUM;
   if ( seed >= 0 ) {
     rnd = seed;
     endless = 0;
@@ -452,6 +454,8 @@ void initBarrages(int seed, Fxp startLevel, Fxp li) {
     endless = 1;
     if ( seed == -2 ) insane = 1;
     else insane = 0;
+    if ( seed == -3 ) processSpeedDownBulletsNum = EASY_SPEED_DOWN_BULLETS_NUM;
+    else if ( seed == -4 ) processSpeedDownBulletsNum = HARD_SPEED_DOWN_BULLETS_NUM;
     SRL::Logger::LogDebug("[BARRAGE] Random mode: insane=%d", insane);
   }
   // Shuffle.
@@ -582,16 +586,19 @@ static Foe *bossBullet;
 /**
  * Add enemies.
  */
-void addBullets() {
+void addBullets(bool allowSpawn) {
   int x, y, i;
   int type, frq;
-  int spawnBudget = NOIZ2SA_SPAWN_BUDGET_PER_TICK;
+  // Load limits only drop addFoe(): the scene timer and nextRandInt() calls
+  // always run so scenes and barrages stay on PC's fixed-seed sequence.
+  int spawnBudget = allowSpawn ? NOIZ2SA_SPAWN_BUDGET_PER_TICK : 0;
 
   // Scene time control.
   sceneCnt--;
   if ( sceneCnt < 0 ) {
     if ( !insane ) clearFoes();
-    if ( scene >= 0 && !endless ) setClearScore();
+    // Not on the title demo or game over: their scenes would become saved records.
+    if ( scene >= 0 && !endless && status == IN_GAME ) setClearScore();
     if ( scene%10 == 8 ) {
       sceneCnt = 999999;
       // In HW_DEBUG, suppress all zako spawning during boss fights so entity
@@ -623,11 +630,6 @@ void addBullets() {
   if ( sceneCnt < SCENE_END_TERM ) return;
 
   for ( i=0 ; i<barrageNum ; i++ ) {
-    if (spawnBudget <= 0)
-    {
-      break;
-    }
-
     if ( bossMode ) {
       if ( i > 0 ) break;
       if ( zakoAppCnt <= 0 ) break;
@@ -640,7 +642,7 @@ void addBullets() {
     }
     type = barrage[i]->type;
     // An additional enemy appears when there is no enemy of the same type.
-    if ( type == quickAppType && enNum[type] == 0 ) {
+    if ( type == quickAppType && enNum[type] == 0 && spawnBudget > 0 ) {
       x = pax; y = pay;
       if (addFoe(x, y, barrage[i]->rank, 512, 0, type, shield[type], barrage[i]->bulletml) != nullptr)
       {
@@ -650,13 +652,14 @@ void addBullets() {
 
     frq = appFreq[type]/barrage[i]->frq;
     if ( frq < 2 ) frq = 2;
-    if ( spawnBudget > 0 && (nextRandInt(&rnd)%frq) == 0 ) {
+    if ( (nextRandInt(&rnd)%frq) == 0 ) {
       x = nextRandInt(&rnd)%(SCAN_WIDTH_8*2/3) + (SCAN_WIDTH_8/6);
       y = nextRandInt(&rnd)%(SCAN_HEIGHT_8/6) + (SCAN_HEIGHT_8/10);
       if ( type == quickAppType ) {
 	pax = x; pay = y;
       }
-      if (addFoe(x, y, barrage[i]->rank, 512, 0, type, shield[type], barrage[i]->bulletml) != nullptr)
+      if (spawnBudget > 0 &&
+          addFoe(x, y, barrage[i]->rank, 512, 0, type, shield[type], barrage[i]->bulletml) != nullptr)
       {
         spawnBudget--;
       }

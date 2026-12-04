@@ -390,7 +390,6 @@ struct DrawPhaseTimings {
   uint32_t shots;
   uint32_t ship;
   uint32_t bullets;
-  uint32_t bulletOverlay;
   uint32_t score;
   uint32_t clearRPanel;
   uint32_t title;
@@ -425,34 +424,7 @@ static inline uint32_t profileMicrosNow()
 
 static inline void synchronizeFrame()
 {
-#if defined(NOIZ2SA_REFRESH_ONLY_SYNC) && (NOIZ2SA_REFRESH_ONLY_SYNC != 0)
-  // 2026-09-14 experiment: the slSynch()-skip below was added to dodge a
-  // SlaveControl null-jump crash. Several unrelated root causes (cache-probe
-  // infinite halt, untested malloc hang, LWRAM exhaustion) have since been
-  // found and fixed on real hardware this session, and skipping slSynch()
-  // here leaves the VDP1 sort list never drained, so every DrawLine/DrawPolygon
-  // submission silently fails once it fills (observed: vdp1_fail climbing into
-  // the hundreds within seconds). Trying slSynch() again to see if the
-  // original crash still reproduces now that those causes are gone.
-  static uint32_t sRefreshOnlySyncCalls = 0u;
-  ++sRefreshOnlySyncCalls;
-  if (sRefreshOnlySyncCalls <= 8u || (sRefreshOnlySyncCalls % 120u) == 0u)
-  {
-    SRL::Logger::LogDebug(
-        "[SYNC_TRACE] refresh-only sync call=%lu status=%d tick=%d hwfree=%lu",
-        (unsigned long)sRefreshOnlySyncCalls,
-        status,
-        tick,
-        (unsigned long)SRL::Memory::HighWorkRam::GetFreeSpace());
-  }
-  slSynch();
-  SRL::Input::Management::RefreshPeripherals();
-#elif HW_DEBUG
-  // 2026-09-14 experiment: see NOIZ2SA_REFRESH_ONLY_SYNC branch above — same
-  // slSynch()-skip, same rationale for trying it again now.
-  slSynch();
-  SRL::Input::Management::RefreshPeripherals();
-#elif (defined(NOIZ2SA_ENABLE_GUN_SYNC) && NOIZ2SA_ENABLE_GUN_SYNC) || defined(SRL_PROFILER)
+#if (defined(NOIZ2SA_ENABLE_GUN_SYNC) && NOIZ2SA_ENABLE_GUN_SYNC) || defined(SRL_PROFILER)
   // The profiler counts frames and streams its reports from Core::Synchronize().
   SRL::Core::Synchronize();
 #else
@@ -571,7 +543,16 @@ static void move()
 {
   uint32_t phaseStart;
   const int liveProjectiles = getLiveProjectileCount();
-  const uint32_t hwFree = (uint32_t)SRL::Memory::HighWorkRam::GetFreeSpace();
+  // GetFreeSpace() walks every heap block (slow with TLSF); gameplay allocates nothing,
+  // so twice a second is enough for these low-memory checks.
+  static uint32_t sHwFree = 0;
+  static uint8_t sHwFreeAge = 0;
+  if (sHwFree == 0u || ++sHwFreeAge >= 30u)
+  {
+    sHwFreeAge = 0;
+    sHwFree = (uint32_t)SRL::Memory::HighWorkRam::GetFreeSpace();
+  }
+  const uint32_t hwFree = sHwFree;
   static bool sTitleLatchRecoveryCleared = false;
   if (hasBulletMlAllocFailureLatched())
   {
@@ -599,6 +580,7 @@ static void move()
   }
   const bool throttleSpawns = shouldThrottleSpawnsForLoad(status, liveProjectiles, hwFree);
   const int titleSpawnMask = (liveProjectiles >= 220) ? 31 : (throttleSpawns ? 15 : 3);
+  // Title skips whole addBullets() ticks; in game only the spawns are halved.
   const bool allowAddBulletsThisTick = (status == TITLE)
       ? ((tick & titleSpawnMask) == 0)
       : (!throttleSpawns || ((tick & 1) == 0));
@@ -687,10 +669,7 @@ static void move()
     #if HW_DEBUG
     if (probeMove) SRL::Logger::LogInfo("[MOVE] pre-addBullets");
     #endif
-    if (allowAddBulletsThisTick)
-    {
-      addBullets();
-    }
+    addBullets(allowAddBulletsThisTick);
     gMovePhaseTimings.addBullets += SDL_GetProfileMicros() - phaseStart;
     #if HW_DEBUG
     if (probeMove) SRL::Logger::LogInfo("[MOVE] post-addBullets");
@@ -821,6 +800,8 @@ static void move()
 
 static void draw()
 {
+  static uint32_t sDrawFrame = 0; // the wake/frag skips alternate by drawn frame
+  sDrawFrame++;
   const auto traceDraw = [](uint32_t &accumUs, auto drawCall)
   {
     const uint32_t startUs = SDL_GetProfileMicros();
@@ -885,7 +866,7 @@ static void draw()
     {
       const int liveBullets = getLiveProjectileCount();
       const bool doWake = (liveBullets > 200) ? false :
-                          (liveBullets > 100) ? ((tick & 3) == 0) : ((tick & 1) == 0);
+                          (liveBullets > 100) ? ((sDrawFrame & 3) == 0) : ((sDrawFrame & 1) == 0);
       if (doWake)
       {
         traceDraw(gDrawPhaseTimings.bulletsWake, []() { drawBulletsWake(); });
@@ -900,7 +881,6 @@ static void draw()
 #if HW_DEBUG
     if (gDrawPhaseFrameCount < 3) SRL::Logger::LogInfo("[DRAW] post-bullets hwfree=%u", (unsigned)SRL::Memory::HighWorkRam::GetFreeSpace());
 #endif
-    traceDraw(gDrawPhaseTimings.bulletOverlay, []() { drawBulletDebugOverlay(); });
     traceDraw(gDrawPhaseTimings.score, []() { drawScore(); });
 #if HW_DEBUG
     if (gDrawPhaseFrameCount < 3) SRL::Logger::LogInfo("[DRAW] post-score hwfree=%u", (unsigned)SRL::Memory::HighWorkRam::GetFreeSpace());
@@ -911,7 +891,7 @@ static void draw()
     traceDraw(gDrawPhaseTimings.background, []() { drawBackground(); });
     traceDraw(gDrawPhaseTimings.foes, []() { drawFoes(); });
     // Iter G: Alternate wake/frag draws every other frame.
-    if ((tick & 1) == 0)
+    if ((sDrawFrame & 1) == 0)
     {
       traceDraw(gDrawPhaseTimings.bulletsWake, []() { drawBulletsWake(); });
       traceDraw(gDrawPhaseTimings.frags, []() { drawFrags(); });
@@ -920,7 +900,6 @@ static void draw()
     // Draw forground.
     traceDraw(gDrawPhaseTimings.shots, []() { drawShots(); });
     traceDraw(gDrawPhaseTimings.bullets, []() { drawBullets(); });
-    traceDraw(gDrawPhaseTimings.bulletOverlay, []() { drawBulletDebugOverlay(); });
     traceDraw(gDrawPhaseTimings.score, []() { drawScore(); });
     traceDraw(gDrawPhaseTimings.gameover, []() { drawGameover(); });
     break;
@@ -942,7 +921,7 @@ static void draw()
     traceDraw(gDrawPhaseTimings.bonuses, []() { drawBonuses(); });
     traceDraw(gDrawPhaseTimings.foes, []() { drawFoes(); });
     // Iter G: Alternate wake draw every other frame (same as IN_GAME/GAMEOVER).
-    if ((tick & 1) == 0)
+    if ((sDrawFrame & 1) == 0)
     {
       traceDraw(gDrawPhaseTimings.bulletsWake, []() { drawBulletsWake(); });
     }
@@ -952,7 +931,6 @@ static void draw()
     traceDraw(gDrawPhaseTimings.shots, []() { drawShots(); });
     traceDraw(gDrawPhaseTimings.ship, []() { drawShip(); });
     traceDraw(gDrawPhaseTimings.bullets, []() { drawBullets(); });
-    traceDraw(gDrawPhaseTimings.bulletOverlay, []() { drawBulletDebugOverlay(); });
     traceDraw(gDrawPhaseTimings.score, []() { drawScore(); });
     traceDraw(gDrawPhaseTimings.pause, []() { drawPause(); });
     break;
@@ -983,9 +961,34 @@ static void initGameConfig()
 }
 
 int tick = 0;
-static const uint32_t kInGameRenderDivisor = 1;
-static const uint32_t kUiRenderDivisor = 1;
-static uint32_t gInGameRenderCounter = 0;
+int interval = INTERVAL_BASE;
+
+// Ticks one frame may run: SRL_FRAMERATE's 2 vblanks at full speed.
+static constexpr int kMaxTicksPerFrame = 2;
+static volatile uint32_t sVblankCount = 0;
+static void countVblank() { sVblankCount++; }
+
+/** @brief Game ticks to run before this frame's draw. As on GP32, one per vblank
+ *  (60/s), each costing `interval` (PC/GP32 slowdown with many bullets). Counting
+ *  vblanks keeps 2 ticks every 30 fps frame, so bullets move evenly. A slower
+ *  frame still runs at most 2 and drops the rest: the game slows down instead of
+ *  bullets jumping ahead of the ship, so bullet walls stay dodgeable. */
+static int gameTicksDue()
+{
+  static uint32_t sLastVblank = 0;
+  static uint32_t sPending = 0;
+  const uint32_t now = sVblankCount;
+  sPending += (now - sLastVblank) * INTERVAL_BASE;
+  sLastVblank = now;
+  const int ticks = (int)(sPending / (uint32_t)interval);
+  if (ticks > kMaxTicksPerFrame)
+  {
+    sPending = 0;
+    return kMaxTicksPerFrame;
+  }
+  sPending -= (uint32_t)(ticks * interval);
+  return ticks;
+}
 static uint32_t gFpsTimes100 = 0;
 static uint32_t gLastDisplayedFpsTimes100 = 0xFFFFFFFFu;
 static uint32_t gLastSerialFpsLogMs = 0;
@@ -993,7 +996,6 @@ static uint32_t gFpsWindowStartMs = 0;
 static uint32_t gRenderedFramesInWindow = 0;
 static bool gFpsWindowInitialized = false;
 static uint32_t gSyncCount = 0;
-static uint32_t gLastRenderSyncCount = 0;
 
 struct PerfTraceWindow {
   uint64_t totalUs;
@@ -1208,7 +1210,6 @@ static void logPerfTraceWindowAndReset()
   if (gDrawPhaseTimings.shots > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.shots; drawHotspotName = "drawShots"; }
   if (gDrawPhaseTimings.ship > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.ship; drawHotspotName = "drawShip"; }
   if (gDrawPhaseTimings.bullets > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.bullets; drawHotspotName = "drawBullets"; }
-  if (gDrawPhaseTimings.bulletOverlay > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.bulletOverlay; drawHotspotName = "drawBulletOverlay"; }
   if (gDrawPhaseTimings.score > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.score; drawHotspotName = "drawScore"; }
   if (gDrawPhaseTimings.clearRPanel > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.clearRPanel; drawHotspotName = "clearRPanel"; }
   if (gDrawPhaseTimings.title > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.title; drawHotspotName = "drawTitle"; }
@@ -1388,12 +1389,12 @@ int main()
   // HighColor(20,10,50) likely sets background color in high-color mode (5-5-5 RGB?).
   SRL::Logger::LogInfo("[MAIN_TRACE] before SRL::Core::Initialize");
   SRL::Core::Initialize(SRL::Types::HighColor(20, 10, 50));
+  SRL::Core::OnVblank += countVblank;
   SRL::Logger::LogInfo("[MAIN_TRACE] after SRL::Core::Initialize");
 
   // Define loading steps for main()
   const char* mainSteps[] = {
     "Initializing game config",
-    "Initializing math utilities",
     "Initializing screen",
     "Initializing sound",
     "Entering title"
@@ -1405,12 +1406,6 @@ int main()
   updateLoadingProgress(mainSteps[mainStepIdx], (mainStepIdx + 1) * 100 / mainNumSteps);
   initGameConfig();
   SRL::Logger::LogInfo("[MAIN_TRACE] step: initGameConfig end");
-  mainStepIdx++;
-
-  SRL::Logger::LogInfo("[MAIN_TRACE] step: initDegutil begin");
-  updateLoadingProgress(mainSteps[mainStepIdx], (mainStepIdx + 1) * 100 / mainNumSteps);
-  initDegutil();
-  SRL::Logger::LogInfo("[MAIN_TRACE] step: initDegutil end");
   mainStepIdx++;
 
   SRL::Logger::LogInfo("[MAIN_TRACE] step: initSDL begin");
@@ -1608,7 +1603,6 @@ int main()
   gRenderedFramesInWindow = 0;
   gFpsWindowInitialized = true;
   gSyncCount = 0;
-  gLastRenderSyncCount = 0;
 
   while (!done)
   {
@@ -1638,6 +1632,13 @@ int main()
         status = IN_GAME;
         SRL::Logger::LogDebug("[INPUT] START pressed - Game resumed (frame: %d)", tick);
       }
+    }
+    // X / Y: sound-effect volume down / up. Z: outline-only background. Any screen.
+    if (gamepad && gamepad->IsConnected())
+    {
+      if (gamepad->WasPressed(SRL::Input::Digital::Button::X)) changeSfxVolume(-1);
+      if (gamepad->WasPressed(SRL::Input::Digital::Button::Y)) changeSfxVolume(+1);
+      if (gamepad->WasPressed(SRL::Input::Digital::Button::Z)) toggleBackgroundOutlines();
     }
 #endif
 
@@ -1709,6 +1710,7 @@ int main()
       SRL::Logger::LogInfo("[PHASE] pre-move loop=%lu", (unsigned long)sPhaseProbeLoops);
     }
 #endif
+    for (int ticksDue = gameTicksDue(); ticksDue > 0; ticksDue--)
     {
 #if HW_DEBUG
       if (probePhase)
@@ -1733,24 +1735,10 @@ int main()
     }
 #endif
 
-    uint32_t renderDivisor = 1;
-    if (status == IN_GAME)
-    {
-      renderDivisor = kInGameRenderDivisor;
-    }
-    else if (status == TITLE || status == GAMEOVER || status == STAGE_CLEAR)
-    {
-      renderDivisor = kUiRenderDivisor;
-    }
-
-    const bool renderThisLoop =
-        (renderDivisor <= 1u) || ((gInGameRenderCounter++ % renderDivisor) == 0u);
-
     uint32_t timeSmokeUs = 0;
     uint32_t timeDrawUs = 0;
     uint32_t timeFlipUs = 0;
     ScreenVdpPerfStats frameVdpStats{};
-    if (renderThisLoop)
     {
     #if HW_DEBUG || NOIZ2SA_LOG_TO_DEV_CART
       setDiagPhase(2u); // render phase
@@ -1801,22 +1789,11 @@ int main()
 
         gRenderedFramesInWindow++;
         const uint32_t elapsedMs = nowMs - gFpsWindowStartMs;
-        const uint32_t syncElapsed = gSyncCount - gLastRenderSyncCount;
-        if (syncElapsed > 0u)
-        {
-          gLastRenderSyncCount = gSyncCount;
-        }
-
         if (elapsedMs >= 500u)
         {
           gFpsTimes100 = (uint32_t)(((unsigned long long)gRenderedFramesInWindow * 100000ull) / elapsedMs);
           gFpsWindowStartMs = nowMs;
           gRenderedFramesInWindow = 0;
-        }
-        else if (elapsedMs == 0u && gFpsTimes100 == 0u && syncElapsed > 0u)
-        {
-          // Fallback when SDL ticks are stalled: infer FPS from vblank sync cadence.
-          gFpsTimes100 = 6000u / syncElapsed;
         }
       }
 
@@ -1838,7 +1815,7 @@ int main()
     // Keep input polling active so controls still update.
     SRL::Input::Management::RefreshPeripherals();
   #else
-    // One game tick per frame; SGL holds each frame to at least 2 vblanks (SRL_FRAMERATE).
+    // SGL holds each frame to at least 2 vblanks (SRL_FRAMERATE); gameTicksDue() keeps game speed.
     {
     #if HW_DEBUG || NOIZ2SA_LOG_TO_DEV_CART
       setDiagPhase(3u); // pre-sync wait
@@ -1954,7 +1931,6 @@ int main()
         if (gDrawPhaseTimings.shots > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.shots; drawHotspotName = "drawShots"; }
         if (gDrawPhaseTimings.ship > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.ship; drawHotspotName = "drawShip"; }
         if (gDrawPhaseTimings.bullets > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.bullets; drawHotspotName = "drawBullets"; }
-        if (gDrawPhaseTimings.bulletOverlay > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.bulletOverlay; drawHotspotName = "drawBulletOverlay"; }
         if (gDrawPhaseTimings.score > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.score; drawHotspotName = "drawScore"; }
         if (gDrawPhaseTimings.clearRPanel > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.clearRPanel; drawHotspotName = "clearRPanel"; }
         if (gDrawPhaseTimings.title > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.title; drawHotspotName = "drawTitle"; }
@@ -2163,10 +2139,7 @@ int main()
     gPerfTraceWindow.peakNonBulletFoeCount = maxU32(gPerfTraceWindow.peakNonBulletFoeCount, frameFoeStats.nonBulletFoeCount);
     gPerfTraceWindow.peakBossTypeFoeCount = maxU32(gPerfTraceWindow.peakBossTypeFoeCount, frameFoeStats.bossTypeFoeCount);
     gPerfTraceWindow.loopCount++;
-    if (renderThisLoop)
-    {
-      gPerfTraceWindow.renderCount++;
-    }
+    gPerfTraceWindow.renderCount++;
     if (totalUs > kTargetFrameBudgetUs)
     {
       gPerfTraceWindow.overBudgetCount++;

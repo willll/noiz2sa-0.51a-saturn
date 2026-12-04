@@ -39,17 +39,6 @@ static int fxpToLegacyInt(Fxp value)
   return result;
 }
 
-/** @brief Converts a fixed-point value to a legacy integer scaled by the given factor. */
-static int fxpToLegacyScaledInt(Fxp value, int scale)
-{
-  const int64_t scaledRaw = static_cast<int64_t>(value.RawValue()) * scale;
-  if (scaledRaw >= 0)
-  {
-    return static_cast<int>((scaledRaw + 0x8000) >> 16);
-  }
-  return -static_cast<int>(((-scaledRaw) + 0x8000) >> 16);
-}
-
 /** @brief Converts a fixed-point direction into the legacy signed direction index space. */
 static int fxpDirectionToLegacySigned(Fxp direction)
 {
@@ -178,17 +167,6 @@ void destroyFoeCommand(FoeCommand*& cmd)
   sFoeCommandSlotInUse[slot] = false;
   sFoeCommandFreeSlots[sFoeCommandFreeTop++] = static_cast<uint16_t>(slot);
   cmd = nullptr;
-}
-
-/** @brief Frees the pool block. Shutdown only: live commands go with it. */
-void releaseFoeCommandPool()
-{
-  if (sFoeCommandPool)
-  {
-    freeHighWorkRamItems(sFoeCommandPool);
-  }
-  sFoeCommandPoolSize = 0;
-  sFoeCommandFreeTop = 0;
 }
 
 std::size_t getFoeCommandCachedCount()
