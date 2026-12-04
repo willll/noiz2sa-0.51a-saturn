@@ -19,10 +19,12 @@ else()
 endif()
 
 set(SRL_ROOT "${_SRL_ROOT_DEFAULT}" CACHE PATH "Path to SaturnRingLib root")
-set(SRL_MODULES_DIR "${SRL_ROOT}/modules" CACHE PATH "Path to SaturnRingLib modules")
-set(SRL_SGL_DIR "${SRL_MODULES_DIR}/sgl" CACHE PATH "Path to SGL module")
-set(SRL_SGL_INCLUDE_DIR "${SRL_SGL_DIR}/INC" CACHE PATH "Path to SGL include dir")
-set(SRL_SGL_LIB_DIR "${SRL_SGL_DIR}/LIB" CACHE PATH "Path to SGL static libs")
+# Derived, not cached: a cached copy kept pointing at the old SRL after SRL_ROOT
+# changed, mixing one checkout's headers with another's sources.
+set(SRL_MODULES_DIR "${SRL_ROOT}/modules")
+set(SRL_SGL_DIR "${SRL_MODULES_DIR}/sgl")
+set(SRL_SGL_INCLUDE_DIR "${SRL_SGL_DIR}/INC")
+set(SRL_SGL_LIB_DIR "${SRL_SGL_DIR}/LIB")
 
 set(_srl_missing FALSE)
 foreach(_p
@@ -56,7 +58,7 @@ set(SRL_LIBS
 )
 
 #if(SRL_USE_SGL_SOUND_DRIVER)
-    list(APPEND SRL_LIBS "${SRL_SGL_LIB_DIR}/LIBSND.A")
+#    list(APPEND SRL_LIBS "${SRL_SGL_LIB_DIR}/LIBSND.A")
 #endif()
 
 foreach(_lib IN LISTS SRL_LIBS)
@@ -78,7 +80,9 @@ if(NOT TARGET SRL::Core)
 
     set_property(TARGET SRL::Core PROPERTY
         INTERFACE_LINK_LIBRARIES
-            "${SRL_LIBS}")
+            "-Wl,-bcoff-sh"
+            "${SRL_LIBS}"
+            "-Wl,-belf32-sh")
     
     set_property(TARGET SRL::Core PROPERTY
         IMPORTED_NO_SYSTEM TRUE)

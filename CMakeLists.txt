@@ -31,7 +31,9 @@ set(CMAKE_STATIC_LIBRARY_PREFIX "")
 # SEGALIB and SEGASGL are set by sega_saturn.cmake, but available here
 # SATURN_COMMON and SATURN_CMAKE are also set by the toolchain file
 
-# Project definition
+# ============================================================================
+# Project Definition
+# ============================================================================
 project( noiz2sa VERSION 1.0
                   DESCRIPTION "Sega Saturn noiz2sa"
                   LANGUAGES C CXX ASM)
@@ -41,16 +43,10 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# SaturnRingLib include path configuration
-# Use environment variable if available, otherwise use relative path
-if(DEFINED ENV{SRL_INSTALL_ROOT})
-    set(SRL_INSTALL_ROOT $ENV{SRL_INSTALL_ROOT})
-else()
-    set(SRL_INSTALL_ROOT "${CMAKE_SOURCE_DIR}/SaturnRingLib")
-endif()
-
-set(SRL_ROOT "${SRL_INSTALL_ROOT}" CACHE PATH "Path to SaturnRingLib root" FORCE)
-include("/saturn/noiz2sa-0.51a-saturn/cmake/SRL.cmake")
+# SaturnRingLib location: chosen once in cmake/SRL.cmake (-DSRL_ROOT=<path>, else
+# $ENV{SRL_INSTALL_ROOT} on first configure). Every SRL path derives from it.
+include("${CMAKE_SOURCE_DIR}/cmake/SRL.cmake")
+set(SRL_INSTALL_ROOT "${SRL_ROOT}")
 
 # Add subdirectories after SRL setup so Saturn include paths are available
 add_subdirectory(src/bulletml_binary)
@@ -66,7 +62,9 @@ set(SRL_MAX_CD_RETRIES "5" CACHE STRING "Maximum CD retries" FORCE)
 
 # Display configuration
 option(SRL_HIGH_RES "Enable high resolution mode" OFF)
-set(SRL_FRAMERATE "0" CACHE STRING "Target framerate (0 = auto)")
+# -2: at least 2 vblanks per frame (30 fps cap; slower frames are not held to 20).
+# Game speed does not depend on it: each frame runs the ticks due (60 per second, at most 2 per frame).
+set(SRL_FRAMERATE "-2" CACHE STRING "VBlanks per frame: N fixed, -N at least N, 0 = every vblank")
 set(SRL_MODE "NTSC" CACHE STRING "Video mode: NTSC or PAL")
 
 # Memory configuration
@@ -74,41 +72,182 @@ set(SRL_MAX_TEXTURES "75" CACHE STRING "Maximum textures")
 
 # Debug configuration
 option(DEBUG "Enable debug mode" OFF)
-set(SRL_LOG_LEVEL "TRACE" CACHE STRING "Log level (0-4, empty = disabled)" FORCE)
-set(SRL_LOG_OUTPUT "EMULATOR" CACHE STRING "Log output method")
+# LogInfo/LogWarning calls always pay their full snprintf formatting cost
+# whenever the compile-time level check passes, regardless of SRL_LOG_OUTPUT
+# (LogPrint's `if constexpr (lvl >= MinLevel)` gate is the only zero-cost
+# path - see SaturnRingLib/saturnringlib/srl_log.hpp). With ~480 LogInfo call
+# sites across this codebase, defaulting to INFO here meant every one of them
+# ran its formatting on every invocation in ordinary builds, not just
+# diagnostic ones. WARNING matches what HW_DEBUG already forces below.
+# No FORCE here (unlike before) so `-DSRL_LOG_LEVEL=INFO` still works for
+# local debugging, same as the existing SRL_LOG_OUTPUT override pattern.
+set(SRL_LOG_LEVEL "WARNING" CACHE STRING "Log level (0-4, empty = disabled)")
+set(SRL_LOG_OUTPUT "NONE" CACHE STRING "Log output method (EMULATOR, DEV_CART, NONE)")
 set(SRL_DEBUG_MAX_PRINT_LENGTH "45" CACHE STRING "Maximum debug print length")
 set(SRL_DEBUG_MAX_LOG_LENGTH "120" CACHE STRING "Maximum debug log length")
 
+# Hi-scores saved to the Saturn backup memory (BUP). Off means they reset at power-off.
+option(NOIZ2SA_ENABLE_BACKUP_PERSISTENCE "Enable Saturn backup-device hi-score persistence" ON)
+
+# On-screen debug HUD: off for release, on in HW_DEBUG (forced below).
+option(NOIZ2SA_SHOW_FPS "Display FPS counter on screen" OFF)
+
+# Memory debug display options
+option(NOIZ2SA_SHOW_FREE_HWRAM "Display free High Work RAM on screen" OFF)
+option(NOIZ2SA_SHOW_FREE_LWRAM "Display free Low Work RAM on screen" OFF)
+option(NOIZ2SA_SHOW_MEMORY_POOLS "Display pool free/total counters on screen" OFF)
+option(NOIZ2SA_SHOW_MEMORY_POOL_FOE "Display foe pool free/total" ON)
+option(NOIZ2SA_SHOW_MEMORY_POOL_SHOT "Display shot pool free/total" ON)
+option(NOIZ2SA_SHOW_MEMORY_POOL_BONUS "Display bonus pool free/total" ON)
+option(NOIZ2SA_SHOW_MEMORY_POOL_FRAG "Display frag pool free/total" ON)
+
+# Performance/Debug logging option
+option(NOIZ2SA_ENABLE_PERF_LOGS "Enable debug/performance logs" OFF)
+if(NOIZ2SA_ENABLE_PERF_LOGS)
+    add_compile_definitions(NOIZ2SA_ENABLE_PERF_LOGS=1)
+else()
+    add_compile_definitions(NOIZ2SA_ENABLE_PERF_LOGS=0)
+endif()
+
+# SRL CPU profiler (srl_profiler.hpp), same knobs as SRL's shared.mk.
+# Its tables cost ~41KB HWRAM; shrink with SRL_CUSTOM_CCFLAGS, e.g.
+# "-DSRL_PROFILER_MAX_FUNCS=256 -DSRL_PROFILER_MAX_ARCS=512".
+option(SRL_PROFILER "Build with the SRL CPU profiler" OFF)
+# Each instrumented file adds hook calls to HWRAM code; instrumenting all of them
+# (~120KB) does not fit beside the game's own HWRAM needs, so list only the
+# files you are measuring.
+set(SRL_PROFILE_SOURCES "" CACHE STRING "Game sources to instrument with -finstrument-functions (;-list, e.g. src/foe.cc;src/screen.cpp); empty = all game sources")
+set(SRL_PROFILER_REPORT_FRAMES "0" CACHE STRING "Frames between profiler reports streamed over the DevCart (0 = read with GDB only)")
+set(SRL_PROFILER_SAMPLE_HZ "0" CACHE STRING "Profiler PC samples per second on the master (0 = no sampler)")
+if(SRL_PROFILER)
+    add_compile_definitions(
+        SRL_PROFILER
+        SRL_PROFILER_REPORT_FRAMES=${SRL_PROFILER_REPORT_FRAMES}
+        SRL_PROFILER_SAMPLE_HZ=${SRL_PROFILER_SAMPLE_HZ}
+    )
+endif()
+
 # Sound configuration
-option(SRL_USE_SGL_SOUND_DRIVER "Use SGL sound driver" OFF)
-option(SRL_ENABLE_FREQ_ANALYSIS "Enable frequency analysis" OFF)
 set(MATH_PERFORMANCE_MODE "TURBO" CACHE STRING "Math precision: ACCURATE, FAST, or TURBO")
 option(NOIZ2SA_ENABLE_SOUND "Enable in-game sound (PCM SFX + CDDA BGM)" ON)
 option(NOIZ2SA_ENABLE_PCM_SFX "Enable PCM SFX loading through Ponesound backend" ON)
 
-# SRL SGL sound driver path uses WAV playback. Ponesound path uses PCM playback.
-# Keep these backend toggles mutually exclusive to avoid mixed configuration ambiguity.
-if(SRL_USE_SGL_SOUND_DRIVER AND NOIZ2SA_ENABLE_PCM_SFX)
-    message(FATAL_ERROR
-        "Invalid sound configuration: SRL_USE_SGL_SOUND_DRIVER=ON and NOIZ2SA_ENABLE_PCM_SFX=ON are mutually exclusive. "
-        "Use SGL driver for WAV SFX, or disable SGL and enable NOIZ2SA_ENABLE_PCM_SFX for Ponesound PCM SFX.")
-endif()
-
 # Gameplay performance toggles
-option(NOIZ2SA_ENABLE_SMOKE "Enable smoke/afterimage decay effect" ON)
+# Off: on a real Saturn it costs ~6 fps in heavy scenes (stage 12: 34.1 -> 28.0, 2026-10-31).
+option(NOIZ2SA_ENABLE_SMOKE "Enable smoke/afterimage decay effect" OFF)
+# Test only: title_menu_smoke_test sets it to start a stage from the title menu.
+set(NOIZ2SA_TEST_MENU_AUTOSELECT "0" CACHE STRING "Press start on the title menu after N ticks (0 = off)")
+add_compile_definitions(NOIZ2SA_TEST_MENU_AUTOSELECT=${NOIZ2SA_TEST_MENU_AUTOSELECT})
 set(NOIZ2SA_SCREEN_DIVISOR "2" CACHE STRING "Screen render divisor (1=full, 2=half, 4=quarter)")
 set_property(CACHE NOIZ2SA_SCREEN_DIVISOR PROPERTY STRINGS 1 2 4)
 option(NOIZ2SA_DISABLE_DOUBLE_BUFFER "Disable frame synchronize/swap pacing" OFF)
+option(NOIZ2SA_PERF_MODE "Enable performance mode (disables non-essential draws for benchmarking)" OFF)
+option(NOIZ2SA_BULLETML_STARTUP_ONLY_POLICY "Enable startup-only BulletML runtime allocation policy" OFF)
+option(NOIZ2SA_REFRESH_ONLY_SKIP_SOUND_TICK "Skip per-frame soundTick() in refresh-only sync builds" OFF)
+option(NOIZ2SA_ENABLE_INVINCIBLE "Make player invincible (debug/testing)" OFF)
+option(NOIZ2SA_ENABLE_AUTO_SHOT "Automatically fire without button input (debug/testing)" OFF)
+# Profiling/soak runs without a controller: skip the title and start this stage
+# at boot (-1 = normal title screen). Pair with INVINCIBLE and AUTO_SHOT.
+set(NOIZ2SA_AUTOSTART_STAGE "-1" CACHE STRING "Stage to start at boot, skipping the title (-1 = title)")
+add_compile_definitions(NOIZ2SA_AUTOSTART_STAGE=${NOIZ2SA_AUTOSTART_STAGE})
+set(NOIZ2SA_SPAWN_BUDGET_PER_TICK "2" CACHE STRING "Maximum new enemies spawned per tick")
+set(NOIZ2SA_FOE_UPDATE_BUDGET "160" CACHE STRING "Maximum foe updates processed per tick")
+# Cap on concurrent non-bullet (ZAKO/MIDDLE/BOSS) Foe entities. Unlike bullets
+# (kMaxActiveBullets/kMaxTotalProjectiles in foe.cc), enemy count was previously
+# uncapped. Real-hardware soak testing (2026-09-14, HW_DEBUG endless mode) found
+# a severe move-phase FPS collapse (~24fps -> 2-9fps, move= 8x+ over budget) once
+# concurrent non-bullet count climbed past ~18-20, driven by SH-2 having no
+# hardware FPU (BulletML direction/trig math is software-emulated per entity).
+# The HW_DEBUG default below (18) is hardware-validated; the production default
+# here is an unvalidated, conservative placeholder pending a similar soak test
+# on a non-HW_DEBUG build.
+set(NOIZ2SA_MAX_NONBULLET_FOES "48" CACHE STRING "Maximum concurrent non-bullet Foe entities")
+option(HW_DEBUG "Hardware debug mode: run without CD-backed files or audio assets" OFF)
+# Decoupled from HW_DEBUG: loads BulletML patterns from a build-time-embedded
+# table (see generate_hw_debug_bulletml.cmake) instead of real SRL::Cd::File
+# reads. HW_DEBUG always implies this (no disc in the automated test rig);
+# this lets a non-HW_DEBUG build (real bullet/enemy caps, real sync path) also
+# run on that same rig for validation, without needing a physical CD.
+option(NOIZ2SA_EMBED_BULLETML "Load BulletML patterns from an embedded table instead of the CD" OFF)
+set(HW_DEBUG_ENDLESS_STAGE "10" CACHE STRING "Endless stage index to boot directly in HW_DEBUG mode (10-13)")
+set(HW_DEBUG_STARTING_SHIPS "20" CACHE STRING "Starting ships in HW_DEBUG mode (minimum 1)")
+set_property(CACHE HW_DEBUG_ENDLESS_STAGE PROPERTY STRINGS 10 11 12 13)
+
+if(HW_DEBUG)
+    # Plain variables, not CACHE FORCE: they apply to this configure only, so
+    # turning HW_DEBUG off in the same build folder brings the defaults back.
+    set(SRL_LOG_OUTPUT "DEV_CART")
+    # INFO, not WARNING: the hardware test harness (test_hardware_full.sh)
+    # detects liveness/completion purely by grepping LogInfo-level markers
+    # ("[HW_DEBUG] Entering initGame()", "IN_GAME (stage N) ready", etc.) on
+    # the DEV_CART console - none of its other candidate markers exist in the
+    # source. HW_DEBUG is the diagnostic build, so paying LogInfo's
+    # formatting cost here is expected, unlike the production default above.
+    set(SRL_LOG_LEVEL "INFO")
+    set(NOIZ2SA_SHOW_FPS ON)
+    set(NOIZ2SA_SHOW_MEMORY_POOLS ON)
+    set(NOIZ2SA_SHOW_FREE_HWRAM ON)
+    set(NOIZ2SA_SHOW_FREE_LWRAM ON)
+    set(NOIZ2SA_ENABLE_SOUND OFF)
+    set(NOIZ2SA_ENABLE_PCM_SFX OFF)
+    set(NOIZ2SA_ENABLE_INVINCIBLE ON)
+    set(NOIZ2SA_ENABLE_AUTO_SHOT ON)
+    # Hardware-validated (see NOIZ2SA_MAX_NONBULLET_FOES declaration above).
+    set(NOIZ2SA_MAX_NONBULLET_FOES "18")
+    set(NOIZ2SA_EMBED_BULLETML ON)
+endif()
+
+# After the HW_DEBUG block, so its HUD values apply.
+foreach(_hud IN ITEMS FPS FREE_HWRAM FREE_LWRAM MEMORY_POOLS
+                      MEMORY_POOL_FOE MEMORY_POOL_SHOT MEMORY_POOL_BONUS MEMORY_POOL_FRAG)
+    if(NOIZ2SA_SHOW_${_hud})
+        add_compile_definitions(NOIZ2SA_SHOW_${_hud}=1)
+    else()
+        add_compile_definitions(NOIZ2SA_SHOW_${_hud}=0)
+    endif()
+endforeach()
+
+if(HW_DEBUG OR NOIZ2SA_EMBED_BULLETML)
+    file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/generated")
+    file(GLOB HW_DEBUG_ZAKO_BLB_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/noiz2sa_share/zako_blb/*.blb")
+    file(GLOB HW_DEBUG_MIDDLE_BLB_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/noiz2sa_share/middle_blb/*.blb")
+    file(GLOB HW_DEBUG_BOSS_BLB_FILES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/noiz2sa_share/boss_blb/*.blb")
+    set(HW_DEBUG_BULLETML_OUTPUT "${CMAKE_BINARY_DIR}/generated/hw_debug_bulletml_embedded.hpp")
+    include("${CMAKE_SOURCE_DIR}/cmake/generate_hw_debug_bulletml.cmake")
+endif()
+
+# Despite the name, this also covers EMULATOR output: the verbose
+# HEARTBEAT/[PERF] breakdown logging it gates is equally useful read from
+# mednafen's console (SRL_LOG_OUTPUT=EMULATOR) as from a real DEV_CART, and
+# gating it to DEV_CART only meant this telemetry was unreachable from the
+# emulator entirely, forcing real hardware cycles for routine perf profiling.
+if(SRL_LOG_OUTPUT STREQUAL "DEV_CART" OR SRL_LOG_OUTPUT STREQUAL "EMULATOR")
+    add_compile_definitions(NOIZ2SA_LOG_TO_DEV_CART=1)
+else()
+    add_compile_definitions(NOIZ2SA_LOG_TO_DEV_CART=0)
+endif()
 
 # Background color after loading
 set(NOIZ2SA_POST_LOAD_BG_COLOR "BLUE" CACHE STRING "Background color after loading completes")
 set_property(CACHE NOIZ2SA_POST_LOAD_BG_COLOR PROPERTY STRINGS BLUE WHITE BLACK)
 
 # SGL Work Area Settings
+# Keep these values: LIBSGL misbehaves with smaller ones although the game draws
+# under 10 VDP1 commands a frame (2026-10-30: 256/384 crashes both CPUs after
+# picking a stage in the title menu; 512/384 drops the title logo sprites).
 set(SGL_MAX_VERTICES "1800" CACHE STRING "Maximum vertices")
 set(SGL_MAX_POLYGONS "1200" CACHE STRING "Maximum polygons")
-set(SGL_MAX_EVENTS "64" CACHE STRING "Maximum events")
-set(SGL_MAX_WORKS "256" CACHE STRING "Maximum work units")
+# Neither the game nor SRL uses SGL events or works (SRL samples use 1).
+set(SGL_MAX_EVENTS "1" CACHE STRING "Maximum events")
+set(SGL_MAX_WORKS "1" CACHE STRING "Maximum work units")
+set(SGL_SLAVE_BUF_SIZE "71680" CACHE STRING "Slave buffer size")
+
+# BulletMLRunnerImpl task-buffer slab pool (see bulletmlrunner.hpp TaskBufferPool).
+# kSlotCount is the number of concurrent per-runner task buffers the pool can
+# hand out; kSlotCapacity is tasks per buffer. Measured real-hardware peak
+# concurrent usage (45min endless-mode soak, 2026-09-14): 124/400 slots.
+set(NOIZ2SA_TASKPOOL_SLOT_COUNT "220" CACHE STRING "BulletML task-buffer pool slot count")
+set(NOIZ2SA_TASKPOOL_SLOT_CAPACITY "32" CACHE STRING "BulletML task-buffer pool tasks per slot")
 
 # Memory allocator
 set(SRL_MALLOC_METHOD "TLSF" CACHE STRING "Memory allocator method (TLSF or empty)")
@@ -187,14 +326,6 @@ elseif(NOIZ2SA_POST_LOAD_BG_COLOR STREQUAL "BLACK")
     )
 endif()
 
-# Sound
-if(SRL_USE_SGL_SOUND_DRIVER)
-    add_compile_definitions(SRL_USE_SGL_SOUND_DRIVER=1)
-    if(SRL_ENABLE_FREQ_ANALYSIS)
-        add_compile_definitions(SRL_ENABLE_FREQ_ANALYSIS=1)
-    endif()
-endif()
-
 if(NOIZ2SA_ENABLE_SOUND)
     add_compile_definitions(NOIZ2SA_ENABLE_SOUND=1)
 else()
@@ -222,12 +353,69 @@ else()
     add_compile_definitions(NOIZ2SA_DISABLE_DOUBLE_BUFFER=0)
 endif()
 
+if(NOIZ2SA_PERF_MODE)
+    add_compile_definitions(NOIZ2SA_PERF_MODE=1)
+else()
+    add_compile_definitions(NOIZ2SA_PERF_MODE=0)
+endif()
+
+if(NOIZ2SA_BULLETML_STARTUP_ONLY_POLICY)
+    add_compile_definitions(NOIZ2SA_BULLETML_STARTUP_ONLY_POLICY=1)
+else()
+    add_compile_definitions(NOIZ2SA_BULLETML_STARTUP_ONLY_POLICY=0)
+endif()
+
+if(NOIZ2SA_REFRESH_ONLY_SKIP_SOUND_TICK)
+    add_compile_definitions(NOIZ2SA_REFRESH_ONLY_SKIP_SOUND_TICK=1)
+else()
+    add_compile_definitions(NOIZ2SA_REFRESH_ONLY_SKIP_SOUND_TICK=0)
+endif()
+
+if(NOIZ2SA_ENABLE_INVINCIBLE)
+    add_compile_definitions(NOIZ2SA_ENABLE_INVINCIBLE=1)
+else()
+    add_compile_definitions(NOIZ2SA_ENABLE_INVINCIBLE=0)
+endif()
+
+if(NOIZ2SA_ENABLE_AUTO_SHOT)
+    add_compile_definitions(NOIZ2SA_ENABLE_AUTO_SHOT=1)
+else()
+    add_compile_definitions(NOIZ2SA_ENABLE_AUTO_SHOT=0)
+endif()
+
+if(HW_DEBUG)
+    add_compile_definitions(HW_DEBUG=1)
+else()
+    add_compile_definitions(HW_DEBUG=0)
+endif()
+
+if(NOIZ2SA_EMBED_BULLETML)
+    add_compile_definitions(NOIZ2SA_EMBED_BULLETML=1)
+else()
+    add_compile_definitions(NOIZ2SA_EMBED_BULLETML=0)
+endif()
+
+add_compile_definitions(
+    HW_DEBUG_ENDLESS_STAGE=${HW_DEBUG_ENDLESS_STAGE}
+    HW_DEBUG_STARTING_SHIPS=${HW_DEBUG_STARTING_SHIPS}
+    NOIZ2SA_SPAWN_BUDGET_PER_TICK=${NOIZ2SA_SPAWN_BUDGET_PER_TICK}
+    NOIZ2SA_FOE_UPDATE_BUDGET=${NOIZ2SA_FOE_UPDATE_BUDGET}
+    NOIZ2SA_MAX_NONBULLET_FOES=${NOIZ2SA_MAX_NONBULLET_FOES}
+)
+
 # SGL Work Area
 add_compile_definitions(
     SGL_MAX_VERTICES=${SGL_MAX_VERTICES}
     SGL_MAX_POLYGONS=${SGL_MAX_POLYGONS}
     SGL_MAX_EVENTS=${SGL_MAX_EVENTS}
     SGL_MAX_WORKS=${SGL_MAX_WORKS}
+    SGL_SLAVE_BUF_SIZE=${SGL_SLAVE_BUF_SIZE}
+)
+
+# BulletMLRunnerImpl task-buffer pool
+add_compile_definitions(
+    NOIZ2SA_TASKPOOL_SLOT_COUNT=${NOIZ2SA_TASKPOOL_SLOT_COUNT}
+    NOIZ2SA_TASKPOOL_SLOT_CAPACITY=${NOIZ2SA_TASKPOOL_SLOT_CAPACITY}
 )
 
 # TLSF Allocator
@@ -297,8 +485,27 @@ set(SOURCES_NOIZ2SA
   src/foe.cc
   src/foecommand.cc
   src/barragemanager.cc
-  src/SDL/SDL.cpp
 )
+
+if(NOIZ2SA_ENABLE_BACKUP_PERSISTENCE)
+        list(APPEND SOURCES_NOIZ2SA
+                src/hiscore_persistence.cpp
+                src/hiscore_persistence_format.cpp
+        )
+endif()
+
+if(SRL_PROFILER)
+    # Only game code gets hooks; SRL/SGL/SaturnMathPP, the vendored libraries
+    # under src/*/INC and libstdc++ headers are excluded, so their inlined code
+    # counts as the caller's own time (and doesn't bloat HWRAM with hooks).
+    if(SRL_PROFILE_SOURCES STREQUAL "")
+        set(_srl_profiled_sources ${SOURCES_NOIZ2SA})
+    else()
+        set(_srl_profiled_sources ${SRL_PROFILE_SOURCES})
+    endif()
+    set_source_files_properties(${_srl_profiled_sources} PROPERTIES COMPILE_OPTIONS
+        "-finstrument-functions;-finstrument-functions-exclude-file-list=${SRL_ROOT}/,/include/c++/,/src/ponesound/,/src/smpc/,/src/decompression/,/src/backup/")
+endif()
 
 # SGL Preloader - MUST be linked first (before all other object files)
 # Following shared.mk: PRELOADERSOURCES = $(SGLDIR)/SRC/preloader.cxx
@@ -322,6 +529,10 @@ if(SRL_MALLOC_METHOD STREQUAL "TLSF")
     set(TLSF_SOURCE "${SRL_MODULES_DIR}/tlsf/tlsf.c")
     if(EXISTS "${TLSF_SOURCE}")
         list(APPEND SOURCES_SGL_SYSTEM "${TLSF_SOURCE}")
+        # As shared.mk: without the define SRL falls back to SimpleMalloc, whose
+        # first-fit scan made boot (thousands of BulletML allocs) take ~45 s.
+        add_compile_definitions(USE_TLSF_ALLOCATOR)
+        include_directories("${SRL_MODULES_DIR}/tlsf")
         message(STATUS "Using TLSF memory allocator")
     else()
         message(WARNING "TLSF requested but source not found: ${TLSF_SOURCE}")
@@ -355,21 +566,36 @@ set(BUILD_ISO "${BUILD_DROP}/${CD_NAME}.iso")
 set(BUILD_BIN "${BUILD_DROP}/${CD_NAME}.bin")
 set(BUILD_CUE "${BUILD_DROP}/${CD_NAME}.cue")
 set(BUILD_MAP "${BUILD_DROP}/${CD_NAME}.map")
+set(BUILD_IPBIN "${ASSETS_DIR}/IP.BIN")
 
-# Locate IP.BIN (system boot sector)
-if(SRL_IPBIN)
-    set(IPFILE "${SRL_IPBIN}")
-else()
-    if(EXISTS "${CMAKE_SOURCE_DIR}/cd/data/IP.BIN")
-        set(IPFILE "${CMAKE_SOURCE_DIR}/cd/data/IP.BIN")
-    elseif(EXISTS "${SRL_SGL_DIR}/IP.BIN")
-        set(IPFILE "${SRL_SGL_DIR}/IP.BIN")
-    elseif(EXISTS "${SRL_INSTALL_ROOT}/resources/IP.BIN")
-        set(IPFILE "${SRL_INSTALL_ROOT}/resources/IP.BIN")
-    else()
-        set(IPFILE "${SRL_SGL_DIR}/../../resources/IP.BIN")
-    endif()
+# Generate IP.BIN using IPMaker for this project.
+set(ip_maker_verbose "")
+if(CMAKE_VERBOSE_MAKEFILE)
+    set(ip_maker_verbose "-v")
 endif()
+
+set(SATURN_IPMAKER_EXECUTABLE "$ENV{SATURN_IPMAKER}/IPMaker")
+if(NOT EXISTS "${SATURN_IPMAKER_EXECUTABLE}")
+    find_program(SATURN_IPMAKER_EXECUTABLE IPMaker)
+endif()
+
+if(NOT SATURN_IPMAKER_EXECUTABLE)
+    message(FATAL_ERROR "IPMaker not found. Set SATURN_IPMAKER or add IPMaker to PATH.")
+endif()
+
+add_custom_command(
+    OUTPUT "${BUILD_IPBIN}"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${BUILD_DROP}"
+    COMMAND "${SATURN_IPMAKER_EXECUTABLE}"
+    ARGS ${ip_maker_verbose} -o "${BUILD_IPBIN}" -t ${CD_NAME} -p 2
+    COMMENT "Generating IP.BIN with IPMaker"
+    VERBATIM
+)
+
+add_custom_target(generate_project_ip_bin DEPENDS "${BUILD_IPBIN}")
+
+set(IPFILE "${BUILD_IPBIN}")
 
 # Find xorrisofs for ISO creation (required for Saturn CD generation)
 find_program(XORRISOFS_EXECUTABLE xorrisofs)
@@ -385,9 +611,9 @@ set(ENTRYPOINT "" CACHE STRING "Optional additional directory or files for ISO g
 
 # Find iso2raw in SaturnRingLib tools (with fallback)
 if(WIN32)
-    set(ISO2RAW_EXECUTABLE "${CMAKE_SOURCE_DIR}/../SaturnRingLib/tools/bin/win/iso2raw/iso2raw.exe")
+    set(ISO2RAW_EXECUTABLE "${SRL_ROOT}/tools/bin/win/iso2raw/iso2raw.exe")
 else()
-    set(ISO2RAW_EXECUTABLE "${CMAKE_SOURCE_DIR}/../SaturnRingLib/tools/bin/lin/iso2raw/iso2raw")
+    set(ISO2RAW_EXECUTABLE "${SRL_ROOT}/tools/bin/lin/iso2raw/iso2raw")
     if(NOT EXISTS "${ISO2RAW_EXECUTABLE}")
         find_program(ISO2RAW_EXECUTABLE iso2raw)
     endif()
@@ -426,6 +652,7 @@ target_include_directories(
     ${CD_NAME}.elf PUBLIC
     # SaturnRingLib headers (MUST come first to override system headers)
     ${SRL_INSTALL_ROOT}/saturnringlib
+    ${CMAKE_BINARY_DIR}/generated
     ${CMAKE_SOURCE_DIR}/src/ponesound/INC
     ${CMAKE_SOURCE_DIR}/src/decompression/INC
     ${CMAKE_SOURCE_DIR}/src/smpc/INC
@@ -440,6 +667,12 @@ target_include_directories(
     src/bulletml_binary
     )
 
+if(NOIZ2SA_ENABLE_BACKUP_PERSISTENCE)
+    target_include_directories(${CD_NAME}.elf PUBLIC
+        ${CMAKE_SOURCE_DIR}/src/backup/INC
+    )
+endif()
+
 target_compile_definitions(${CD_NAME}.elf PUBLIC
     ${BULLETML_INCLUDE_DIRS}
     )
@@ -452,6 +685,12 @@ target_compile_definitions(${CD_NAME}.elf PUBLIC
     $<$<COMPILE_LANGUAGE:C>:true=1>
     $<$<COMPILE_LANGUAGE:C>:false=0>
 )
+
+if(NOIZ2SA_ENABLE_BACKUP_PERSISTENCE)
+    target_compile_definitions(${CD_NAME}.elf PUBLIC NOIZ2SA_ENABLE_BACKUP_PERSISTENCE=1)
+else()
+    target_compile_definitions(${CD_NAME}.elf PUBLIC NOIZ2SA_ENABLE_BACKUP_PERSISTENCE=0)
+endif()
 
 target_link_options(${CD_NAME}.elf PUBLIC
     "SHELL:-m2"
@@ -537,32 +776,6 @@ add_custom_command(TARGET ${CD_NAME}.elf POST_BUILD
     VERBATIM
 )
 
-# Copy sound driver files when SRL_USE_SGL_SOUND_DRIVER is enabled
-if(SRL_USE_SGL_SOUND_DRIVER)
-    set(SGL_DRV_DIR "${SRL_ROOT}/modules/sgl/DRV")
-    if(EXISTS "${SGL_DRV_DIR}")
-        add_custom_command(TARGET noiz2sa.elf POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_directory "${SGL_DRV_DIR}" "${CMAKE_BINARY_DIR}/cd/data"
-            COMMENT "Copying SGL sound driver files to cd/data"
-        )
-    else()
-        message(WARNING "SGL_USE_SGL_SOUND_DRIVER enabled but DRV directory not found: ${SGL_DRV_DIR}")
-    endif()
-    
-    # Copy frequency analysis DSP file if enabled
-    if(SRL_ENABLE_FREQ_ANALYSIS)
-        set(SGL_DSP_FILE "${SRL_ROOT}/modules/sgl/DSP/3BANDANA.EXB")
-        if(EXISTS "${SGL_DSP_FILE}")
-            add_custom_command(TARGET noiz2sa.elf POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy "${SGL_DSP_FILE}" "${CMAKE_BINARY_DIR}/cd/data/3BANDANA.EXB"
-                COMMENT "Copying frequency analysis DSP file"
-            )
-        else()
-            message(WARNING "SRL_ENABLE_FREQ_ANALYSIS enabled but 3BANDANA.EXB not found: ${SGL_DSP_FILE}")
-        endif()
-    endif()
-endif()
-
 # ============================================================================
 # CD Image Generation Targets (following shared.mk build_bin_cue pattern)
 # ============================================================================
@@ -570,7 +783,7 @@ endif()
 # Create ISO using xorrisofs
 if(XORRISOFS_EXECUTABLE)
     add_custom_target(create_iso
-        DEPENDS ${CD_NAME}.elf
+        DEPENDS ${CD_NAME}.elf generate_project_ip_bin
         COMMAND ${CMAKE_COMMAND} -E echo "Creating ISO image with xorrisofs..."
         COMMAND ${XORRISOFS_EXECUTABLE}
             --norock -quiet 
@@ -648,8 +861,23 @@ message(STATUS "Maximum vertices: ${SGL_MAX_VERTICES}")
 message(STATUS "Maximum polygons: ${SGL_MAX_POLYGONS}")
 message(STATUS "Maximum events: ${SGL_MAX_EVENTS}")
 message(STATUS "Maximum work units: ${SGL_MAX_WORKS}")
+message(STATUS "Task pool slots: ${NOIZ2SA_TASKPOOL_SLOT_COUNT} x ${NOIZ2SA_TASKPOOL_SLOT_CAPACITY} tasks")
+message(STATUS "Max non-bullet foes: ${NOIZ2SA_MAX_NONBULLET_FOES}")
 message(STATUS "Video mode: ${SRL_MODE}")
 message(STATUS "Framerate: ${SRL_FRAMERATE}")
+message(STATUS "HW debug mode: ${HW_DEBUG}")
+if(SRL_PROFILER)
+    message(STATUS "SRL profiler: ON (report every ${SRL_PROFILER_REPORT_FRAMES} frames, sampler ${SRL_PROFILER_SAMPLE_HZ} Hz)")
+    if(SRL_PROFILE_SOURCES STREQUAL "")
+        message(STATUS "SRL profiler instruments: all game sources")
+    else()
+        message(STATUS "SRL profiler instruments: ${SRL_PROFILE_SOURCES}")
+    endif()
+endif()
+message(STATUS "Embedded BulletML patterns: ${NOIZ2SA_EMBED_BULLETML}")
+if(HW_DEBUG)
+    message(STATUS "HW debug endless stage: ${HW_DEBUG_ENDLESS_STAGE}")
+endif()
 if(NOT SRL_LOG_LEVEL STREQUAL "")
     message(STATUS "Log level: ${SRL_LOG_LEVEL}")
 else()
@@ -661,10 +889,7 @@ else()
     message(STATUS "Log output method: NONE")
 endif()
 message(STATUS "Maximum log length: ${SRL_DEBUG_MAX_LOG_LENGTH}")
-message(STATUS "SGL sound driver: ${SRL_USE_SGL_SOUND_DRIVER}")
-if(SRL_USE_SGL_SOUND_DRIVER)
-    message(STATUS "Frequency analysis: ${SRL_ENABLE_FREQ_ANALYSIS}")
-endif()
+
 if(SRL_MALLOC_METHOD STREQUAL "TLSF")
     message(STATUS "Memory allocator: TLSF")
 else()
@@ -909,28 +1134,409 @@ if(EXISTS "${ISO2RAW_EXECUTABLE}")
     )
 endif()
 
-enable_testing()
+set(BULLETML_SH2_TEST_CD_NAME "noiz2sa_bulletml_ut")
+set(BULLETML_SH2_TESTS_DIR "${CMAKE_SOURCE_DIR}/Tests")
+set(BULLETML_SH2_TEST_BUILD_DROP "${BULLETML_SH2_TESTS_DIR}/BuildDrop")
+set(BULLETML_SH2_TEST_ASSETS_DIR "${BULLETML_SH2_TESTS_DIR}/cd_bulletml/data")
+set(BULLETML_SH2_TEST_ELF "${BULLETML_SH2_TEST_BUILD_DROP}/${BULLETML_SH2_TEST_CD_NAME}.elf")
+set(BULLETML_SH2_TEST_ISO "${BULLETML_SH2_TEST_BUILD_DROP}/${BULLETML_SH2_TEST_CD_NAME}.iso")
+set(BULLETML_SH2_TEST_BIN "${BULLETML_SH2_TEST_BUILD_DROP}/${BULLETML_SH2_TEST_CD_NAME}.bin")
+set(BULLETML_SH2_TEST_CUE "${BULLETML_SH2_TEST_BUILD_DROP}/${BULLETML_SH2_TEST_CD_NAME}.cue")
+set(BULLETML_SH2_TEST_MAP "${BULLETML_SH2_TEST_BUILD_DROP}/${BULLETML_SH2_TEST_CD_NAME}.map")
 
-# ============================================================================
-# BulletML Parity Test (compiled with native compiler, not Saturn toolchain)
-# ============================================================================
+file(MAKE_DIRECTORY "${BULLETML_SH2_TEST_BUILD_DROP}")
+file(MAKE_DIRECTORY "${BULLETML_SH2_TEST_ASSETS_DIR}")
+file(WRITE "${BULLETML_SH2_TEST_ASSETS_DIR}/ABS.TXT" "NOT Abstracted by SEGA\n")
+file(WRITE "${BULLETML_SH2_TEST_ASSETS_DIR}/BIB.TXT" "NOT Bibliographiced by SEGA\n")
+file(WRITE "${BULLETML_SH2_TEST_ASSETS_DIR}/CPY.TXT" "")
 
-set(BULLETML_TEST_NAME "bulletml_parity_ut")
-set(BULLETML_TEST_SOURCE "${CMAKE_SOURCE_DIR}/Tests/bulletml/bulletml_parity_tests.cpp")
-set(BULLETML_TEST_EXECUTABLE "${CMAKE_BINARY_DIR}/Tests/${BULLETML_TEST_NAME}")
+set(BULLETML_SH2_TEST_SOURCES
+    ${CMAKE_SOURCE_DIR}/Tests/src/bulletml_main.cxx
+)
 
-# Build bulletml parity test with native compiler (not Saturn SH-ELF)
-add_custom_command(
-    OUTPUT "${BULLETML_TEST_EXECUTABLE}"
-    COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/Tests"
-    COMMAND g++ -std=c++11 -Wall -Wextra -o "${BULLETML_TEST_EXECUTABLE}" "${BULLETML_TEST_SOURCE}"
-    DEPENDS "${BULLETML_TEST_SOURCE}"
-    COMMENT "Building bulletml parity test with native compiler"
+add_executable(${BULLETML_SH2_TEST_CD_NAME}.elf
+    "${SGL_PRELOADER_SOURCE}"
+    ${BULLETML_SH2_TEST_SOURCES}
+    ${SOURCES_SGL_SYSTEM}
+)
+
+set_target_properties(${BULLETML_SH2_TEST_CD_NAME}.elf PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${BULLETML_SH2_TEST_BUILD_DROP}"
+)
+
+target_include_directories(
+    ${BULLETML_SH2_TEST_CD_NAME}.elf PUBLIC
+    ${SRL_INSTALL_ROOT}/saturnringlib
+    ${CMAKE_SOURCE_DIR}/src/bulletml_binary
+    ${CMAKE_SOURCE_DIR}/src/SDL
+    ${SRL_INSTALL_ROOT}/modules/sgl/INC
+    ${SRL_INSTALL_ROOT}/modules/dummy
+    ${SRL_INSTALL_ROOT}/modules/SaturnMathPP
+    ${SRL_INSTALL_ROOT}/modules/tlsf
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/Tests/src
+)
+
+target_compile_options(${BULLETML_SH2_TEST_CD_NAME}.elf PUBLIC
+    $<$<COMPILE_LANGUAGE:CXX>:${cxx_flags}>
+    $<$<COMPILE_LANGUAGE:C>:${c_flags}>
+)
+
+target_compile_definitions(${BULLETML_SH2_TEST_CD_NAME}.elf PUBLIC
+    $<$<COMPILE_LANGUAGE:C>:bool=int>
+    $<$<COMPILE_LANGUAGE:C>:true=1>
+    $<$<COMPILE_LANGUAGE:C>:false=0>
+    BULLETML_SKIP_CD_TESTS
+)
+
+target_link_options(${BULLETML_SH2_TEST_CD_NAME}.elf PUBLIC
+    "SHELL:-m2"
+    "SHELL:-L${SRL_SGL_DIR}/LIB"
+    "SHELL:-Xlinker -T${SRL_SGL_DIR}/sgl.linker"
+    "SHELL:-Xlinker -Map -Xlinker ${BULLETML_SH2_TEST_MAP}"
+    "SHELL:-Xlinker -e -Xlinker ___Start -nostartfiles"
+)
+
+if(CMAKE_C_COMPILER_VERSION MATCHES "^14\\.")
+    target_link_options(${BULLETML_SH2_TEST_CD_NAME}.elf PUBLIC "SHELL:-specs=nosys.specs")
+endif()
+
+srl_link_target(${BULLETML_SH2_TEST_CD_NAME}.elf)
+
+add_custom_command(TARGET ${BULLETML_SH2_TEST_CD_NAME}.elf POST_BUILD
+    COMMAND ${CMAKE_OBJCOPY} -O binary "$<TARGET_FILE:${BULLETML_SH2_TEST_CD_NAME}.elf>" "${BULLETML_SH2_TEST_ASSETS_DIR}/0.bin"
+    COMMENT "Converting bulletml test ELF to binary: ${BULLETML_SH2_TEST_ASSETS_DIR}/0.bin"
     VERBATIM
 )
 
-add_custom_target(bulletml_parity_ut_build ALL
-    DEPENDS "${BULLETML_TEST_EXECUTABLE}"
+if(XORRISOFS_EXECUTABLE)
+    add_custom_target(${BULLETML_SH2_TEST_CD_NAME}_iso
+        DEPENDS ${BULLETML_SH2_TEST_CD_NAME}.elf
+        COMMAND ${XORRISOFS_EXECUTABLE}
+            --norock -quiet
+            -sysid "SEGA SATURN"
+            -volid "${BULLETML_SH2_TEST_CD_NAME}"
+            -volset "${BULLETML_SH2_TEST_CD_NAME}"
+            -publisher "SEGA ENTERPRISES, LTD."
+            -preparer "SEGA ENTERPRISES, LTD."
+            -appid "${BULLETML_SH2_TEST_CD_NAME}"
+            -abstract "NOT Abstracted by SEGA"
+            -copyright ""
+            -biblio ""
+            -generic-boot "${IPFILE}"
+            -full-iso9660-filenames
+            -o "${BULLETML_SH2_TEST_ISO}"
+            "${BULLETML_SH2_TEST_ASSETS_DIR}"
+        COMMENT "Building bulletml test ISO: ${BULLETML_SH2_TEST_ISO}"
+        VERBATIM
+    )
+endif()
+
+if(EXISTS "${ISO2RAW_EXECUTABLE}")
+    add_custom_target(${BULLETML_SH2_TEST_CD_NAME}_bin_cue
+        DEPENDS ${BULLETML_SH2_TEST_CD_NAME}_iso
+        COMMAND "${ISO2RAW_EXECUTABLE}" "${BULLETML_SH2_TEST_ISO}"
+        COMMAND bash "${CMAKE_SOURCE_DIR}/tools/create_cue_header.sh" "${BULLETML_SH2_TEST_CUE}" "${BULLETML_SH2_TEST_CD_NAME}.bin"
+        COMMENT "Creating bulletml test BIN/CUE"
+        VERBATIM
+    )
+endif()
+
+set(FACTORY_SH2_TEST_CD_NAME "noiz2sa_factory_ut")
+set(FACTORY_SH2_TESTS_DIR "${CMAKE_SOURCE_DIR}/Tests")
+set(FACTORY_SH2_TEST_BUILD_DROP "${FACTORY_SH2_TESTS_DIR}/BuildDrop")
+set(FACTORY_SH2_TEST_ASSETS_DIR "${FACTORY_SH2_TESTS_DIR}/cd_factory/data")
+set(FACTORY_SH2_TEST_ELF "${FACTORY_SH2_TEST_BUILD_DROP}/${FACTORY_SH2_TEST_CD_NAME}.elf")
+set(FACTORY_SH2_TEST_ISO "${FACTORY_SH2_TEST_BUILD_DROP}/${FACTORY_SH2_TEST_CD_NAME}.iso")
+set(FACTORY_SH2_TEST_BIN "${FACTORY_SH2_TEST_BUILD_DROP}/${FACTORY_SH2_TEST_CD_NAME}.bin")
+set(FACTORY_SH2_TEST_CUE "${FACTORY_SH2_TEST_BUILD_DROP}/${FACTORY_SH2_TEST_CD_NAME}.cue")
+set(FACTORY_SH2_TEST_MAP "${FACTORY_SH2_TEST_BUILD_DROP}/${FACTORY_SH2_TEST_CD_NAME}.map")
+
+file(MAKE_DIRECTORY "${FACTORY_SH2_TEST_BUILD_DROP}")
+file(MAKE_DIRECTORY "${FACTORY_SH2_TEST_ASSETS_DIR}")
+file(WRITE "${FACTORY_SH2_TEST_ASSETS_DIR}/ABS.TXT" "NOT Abstracted by SEGA\n")
+file(WRITE "${FACTORY_SH2_TEST_ASSETS_DIR}/BIB.TXT" "NOT Bibliographiced by SEGA\n")
+file(WRITE "${FACTORY_SH2_TEST_ASSETS_DIR}/CPY.TXT" "")
+
+set(FACTORY_SH2_TEST_SOURCES
+    ${CMAKE_SOURCE_DIR}/Tests/src/factory_main.cxx
+)
+
+set(FACTORY_HEADERS_SH2_TEST_SOURCES
+    ${CMAKE_SOURCE_DIR}/Tests/src/factory_headers_compile.cxx
+)
+
+add_executable(${FACTORY_SH2_TEST_CD_NAME}.elf
+    "${SGL_PRELOADER_SOURCE}"
+    ${FACTORY_SH2_TEST_SOURCES}
+    ${SOURCES_SGL_SYSTEM}
+)
+
+set_target_properties(${FACTORY_SH2_TEST_CD_NAME}.elf PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${FACTORY_SH2_TEST_BUILD_DROP}"
+)
+
+target_include_directories(
+    ${FACTORY_SH2_TEST_CD_NAME}.elf PUBLIC
+    ${SRL_INSTALL_ROOT}/saturnringlib
+    ${CMAKE_SOURCE_DIR}/src/bulletml_binary
+    ${CMAKE_SOURCE_DIR}/src/SDL
+    ${SRL_INSTALL_ROOT}/modules/sgl/INC
+    ${SRL_INSTALL_ROOT}/modules/dummy
+    ${SRL_INSTALL_ROOT}/modules/SaturnMathPP
+    ${SRL_INSTALL_ROOT}/modules/tlsf
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/Tests/src
+)
+
+target_compile_options(${FACTORY_SH2_TEST_CD_NAME}.elf PUBLIC
+    $<$<COMPILE_LANGUAGE:CXX>:${cxx_flags}>
+    $<$<COMPILE_LANGUAGE:C>:${c_flags}>
+)
+
+target_compile_definitions(${FACTORY_SH2_TEST_CD_NAME}.elf PUBLIC
+    $<$<COMPILE_LANGUAGE:C>:bool=int>
+    $<$<COMPILE_LANGUAGE:C>:true=1>
+    $<$<COMPILE_LANGUAGE:C>:false=0>
+)
+
+target_link_options(${FACTORY_SH2_TEST_CD_NAME}.elf PUBLIC
+    "SHELL:-m2"
+    "SHELL:-L${SRL_SGL_DIR}/LIB"
+    "SHELL:-Xlinker -T${SRL_SGL_DIR}/sgl.linker"
+    "SHELL:-Xlinker -Map -Xlinker ${FACTORY_SH2_TEST_MAP}"
+    "SHELL:-Xlinker -e -Xlinker ___Start -nostartfiles"
+)
+
+if(CMAKE_C_COMPILER_VERSION MATCHES "^14\\.")
+    target_link_options(${FACTORY_SH2_TEST_CD_NAME}.elf PUBLIC "SHELL:-specs=nosys.specs")
+endif()
+
+srl_link_target(${FACTORY_SH2_TEST_CD_NAME}.elf)
+
+add_custom_command(TARGET ${FACTORY_SH2_TEST_CD_NAME}.elf POST_BUILD
+    COMMAND ${CMAKE_OBJCOPY} -O binary "$<TARGET_FILE:${FACTORY_SH2_TEST_CD_NAME}.elf>" "${FACTORY_SH2_TEST_ASSETS_DIR}/0.bin"
+    COMMENT "Converting factory test ELF to binary: ${FACTORY_SH2_TEST_ASSETS_DIR}/0.bin"
+    VERBATIM
+)
+
+if(XORRISOFS_EXECUTABLE)
+    add_custom_target(${FACTORY_SH2_TEST_CD_NAME}_iso
+        DEPENDS ${FACTORY_SH2_TEST_CD_NAME}.elf
+        COMMAND ${XORRISOFS_EXECUTABLE}
+            --norock -quiet
+            -sysid "SEGA SATURN"
+            -volid "${FACTORY_SH2_TEST_CD_NAME}"
+            -volset "${FACTORY_SH2_TEST_CD_NAME}"
+            -publisher "SEGA ENTERPRISES, LTD."
+            -preparer "SEGA ENTERPRISES, LTD."
+            -appid "${FACTORY_SH2_TEST_CD_NAME}"
+            -abstract "NOT Abstracted by SEGA"
+            -copyright ""
+            -biblio ""
+            -generic-boot "${IPFILE}"
+            -full-iso9660-filenames
+            -o "${FACTORY_SH2_TEST_ISO}"
+            "${FACTORY_SH2_TEST_ASSETS_DIR}"
+        COMMENT "Building factory test ISO: ${FACTORY_SH2_TEST_ISO}"
+        VERBATIM
+    )
+endif()
+
+if(EXISTS "${ISO2RAW_EXECUTABLE}")
+    add_custom_target(${FACTORY_SH2_TEST_CD_NAME}_bin_cue
+        DEPENDS ${FACTORY_SH2_TEST_CD_NAME}_iso
+        COMMAND "${ISO2RAW_EXECUTABLE}" "${FACTORY_SH2_TEST_ISO}"
+        COMMAND bash "${CMAKE_SOURCE_DIR}/tools/create_cue_header.sh" "${FACTORY_SH2_TEST_CUE}" "${FACTORY_SH2_TEST_CD_NAME}.bin"
+        COMMENT "Creating factory test BIN/CUE"
+        VERBATIM
+    )
+endif()
+
+set(FACTORY_HEADERS_SH2_TEST_CD_NAME "noiz2sa_factory_headers_ut")
+set(FACTORY_HEADERS_SH2_TEST_MAP "${FACTORY_SH2_TEST_BUILD_DROP}/${FACTORY_HEADERS_SH2_TEST_CD_NAME}.map")
+
+add_executable(${FACTORY_HEADERS_SH2_TEST_CD_NAME}.elf
+    "${SGL_PRELOADER_SOURCE}"
+    ${FACTORY_HEADERS_SH2_TEST_SOURCES}
+    ${SOURCES_SGL_SYSTEM}
+)
+
+set_target_properties(${FACTORY_HEADERS_SH2_TEST_CD_NAME}.elf PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${FACTORY_SH2_TEST_BUILD_DROP}"
+)
+
+target_include_directories(
+    ${FACTORY_HEADERS_SH2_TEST_CD_NAME}.elf PUBLIC
+    ${SRL_INSTALL_ROOT}/saturnringlib
+    ${CMAKE_SOURCE_DIR}/src/bulletml_binary
+    ${CMAKE_SOURCE_DIR}/src/SDL
+    ${SRL_INSTALL_ROOT}/modules/sgl/INC
+    ${SRL_INSTALL_ROOT}/modules/dummy
+    ${SRL_INSTALL_ROOT}/modules/SaturnMathPP
+    ${SRL_INSTALL_ROOT}/modules/tlsf
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/Tests/src
+)
+
+target_compile_options(${FACTORY_HEADERS_SH2_TEST_CD_NAME}.elf PUBLIC
+    $<$<COMPILE_LANGUAGE:CXX>:${cxx_flags}>
+    $<$<COMPILE_LANGUAGE:C>:${c_flags}>
+)
+
+target_compile_definitions(${FACTORY_HEADERS_SH2_TEST_CD_NAME}.elf PUBLIC
+    $<$<COMPILE_LANGUAGE:C>:bool=int>
+    $<$<COMPILE_LANGUAGE:C>:true=1>
+    $<$<COMPILE_LANGUAGE:C>:false=0>
+)
+
+target_link_options(${FACTORY_HEADERS_SH2_TEST_CD_NAME}.elf PUBLIC
+    "SHELL:-m2"
+    "SHELL:-L${SRL_SGL_DIR}/LIB"
+    "SHELL:-Xlinker -T${SRL_SGL_DIR}/sgl.linker"
+    "SHELL:-Xlinker -Map -Xlinker ${FACTORY_HEADERS_SH2_TEST_MAP}"
+    "SHELL:-Xlinker -e -Xlinker ___Start -nostartfiles"
+)
+
+if(CMAKE_C_COMPILER_VERSION MATCHES "^14\\.")
+    target_link_options(${FACTORY_HEADERS_SH2_TEST_CD_NAME}.elf PUBLIC "SHELL:-specs=nosys.specs")
+endif()
+
+srl_link_target(${FACTORY_HEADERS_SH2_TEST_CD_NAME}.elf)
+
+add_custom_target(${FACTORY_HEADERS_SH2_TEST_CD_NAME}_build ALL
+    DEPENDS ${FACTORY_HEADERS_SH2_TEST_CD_NAME}.elf
+)
+
+enable_testing()
+
+# ============================================================================
+# Saturn-hosted logic/parity tests (no native host g++ unit tests)
+# ============================================================================
+
+function(add_sh2_logic_test TEST_CD_NAME TEST_SOURCE TEST_ASSET_SUBDIR)
+    set(TEST_BUILD_DROP "${CMAKE_SOURCE_DIR}/Tests/BuildDrop")
+    set(TEST_ASSETS_DIR "${CMAKE_SOURCE_DIR}/Tests/${TEST_ASSET_SUBDIR}/data")
+    set(TEST_MAP "${TEST_BUILD_DROP}/${TEST_CD_NAME}.map")
+    set(TEST_ISO "${TEST_BUILD_DROP}/${TEST_CD_NAME}.iso")
+    set(TEST_CUE "${TEST_BUILD_DROP}/${TEST_CD_NAME}.cue")
+
+    file(MAKE_DIRECTORY "${TEST_BUILD_DROP}")
+    file(MAKE_DIRECTORY "${TEST_ASSETS_DIR}")
+    file(WRITE "${TEST_ASSETS_DIR}/ABS.TXT" "NOT Abstracted by SEGA\n")
+    file(WRITE "${TEST_ASSETS_DIR}/BIB.TXT" "NOT Bibliographiced by SEGA\n")
+    file(WRITE "${TEST_ASSETS_DIR}/CPY.TXT" "")
+
+    add_executable(${TEST_CD_NAME}.elf
+        "${SGL_PRELOADER_SOURCE}"
+        "${CMAKE_SOURCE_DIR}/Tests/src/logic_test_srl_main.cpp"
+        "${TEST_SOURCE}"
+        ${SOURCES_SGL_SYSTEM}
+        ${ARGN}
+    )
+
+    set_target_properties(${TEST_CD_NAME}.elf PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${TEST_BUILD_DROP}"
+    )
+
+    target_include_directories(${TEST_CD_NAME}.elf PUBLIC
+        ${SRL_INSTALL_ROOT}/saturnringlib
+        ${SRL_INSTALL_ROOT}/modules/sgl/INC
+        ${SRL_INSTALL_ROOT}/modules/SaturnMathPP
+        ${SRL_INSTALL_ROOT}/modules/tlsf
+        ${CMAKE_SOURCE_DIR}
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_SOURCE_DIR}/Tests/src
+    )
+
+    target_compile_options(${TEST_CD_NAME}.elf PUBLIC
+        $<$<COMPILE_LANGUAGE:CXX>:${cxx_flags} -include ${CMAKE_SOURCE_DIR}/Tests/src/logic_test_compat.h>
+        $<$<COMPILE_LANGUAGE:C>:${c_flags} -include ${CMAKE_SOURCE_DIR}/Tests/src/logic_test_compat.h>
+    )
+
+    target_compile_definitions(${TEST_CD_NAME}.elf PUBLIC
+        $<$<COMPILE_LANGUAGE:C>:bool=int>
+        $<$<COMPILE_LANGUAGE:C>:true=1>
+        $<$<COMPILE_LANGUAGE:C>:false=0>
+    )
+
+    target_link_options(${TEST_CD_NAME}.elf PUBLIC
+        "SHELL:-m2"
+        "SHELL:-L${SRL_SGL_DIR}/LIB"
+        "SHELL:-Xlinker -T${SRL_SGL_DIR}/sgl.linker"
+        "SHELL:-Xlinker -Map -Xlinker ${TEST_MAP}"
+        "SHELL:-Xlinker -e -Xlinker ___Start -nostartfiles"
+    )
+
+    if(CMAKE_C_COMPILER_VERSION MATCHES "^14\\.")
+        target_link_options(${TEST_CD_NAME}.elf PUBLIC "SHELL:-specs=nosys.specs")
+    endif()
+
+    srl_link_target(${TEST_CD_NAME}.elf)
+
+    add_custom_command(TARGET ${TEST_CD_NAME}.elf POST_BUILD
+        COMMAND ${CMAKE_OBJCOPY} -O binary "$<TARGET_FILE:${TEST_CD_NAME}.elf>" "${TEST_ASSETS_DIR}/0.bin"
+        COMMENT "Converting ${TEST_CD_NAME} ELF to binary: ${TEST_ASSETS_DIR}/0.bin"
+        VERBATIM
+    )
+
+    if(XORRISOFS_EXECUTABLE)
+        add_custom_target(${TEST_CD_NAME}_iso
+            DEPENDS ${TEST_CD_NAME}.elf
+            COMMAND ${XORRISOFS_EXECUTABLE}
+                --norock -quiet
+                -sysid "SEGA SATURN"
+                -volid "${TEST_CD_NAME}"
+                -volset "${TEST_CD_NAME}"
+                -publisher "SEGA ENTERPRISES, LTD."
+                -preparer "SEGA ENTERPRISES, LTD."
+                -appid "${TEST_CD_NAME}"
+                -abstract "NOT Abstracted by SEGA"
+                -copyright ""
+                -biblio ""
+                -generic-boot "${IPFILE}"
+                -full-iso9660-filenames
+                -o "${TEST_ISO}"
+                "${TEST_ASSETS_DIR}"
+            COMMENT "Building ${TEST_CD_NAME} ISO"
+            VERBATIM
+        )
+    endif()
+
+    if(EXISTS "${ISO2RAW_EXECUTABLE}")
+        add_custom_target(${TEST_CD_NAME}_bin_cue
+            DEPENDS ${TEST_CD_NAME}_iso
+            COMMAND "${ISO2RAW_EXECUTABLE}" "${TEST_ISO}"
+            COMMAND bash "${CMAKE_SOURCE_DIR}/tools/create_cue_header.sh" "${TEST_CUE}" "${TEST_CD_NAME}.bin"
+            COMMENT "Creating ${TEST_CD_NAME} BIN/CUE"
+            VERBATIM
+        )
+    endif()
+endfunction()
+
+add_sh2_logic_test(
+    "noiz2sa_bulletml_parity_ut"
+    "${CMAKE_SOURCE_DIR}/Tests/bulletml/bulletml_parity_tests.cpp"
+    "cd_bulletml_parity"
+)
+
+add_sh2_logic_test(
+    "noiz2sa_bulletml_latch_ut"
+    "${CMAKE_SOURCE_DIR}/Tests/bulletml/bulletml_latch_recovery_tests.cpp"
+    "cd_bulletml_latch"
+)
+
+add_sh2_logic_test(
+    "noiz2sa_memory_pressure_ut"
+    "${CMAKE_SOURCE_DIR}/Tests/bulletml/memory_pressure_tests.cpp"
+    "cd_memory_pressure"
+)
+
+add_sh2_logic_test(
+    "noiz2sa_hiscore_persistence_ut"
+    "${CMAKE_SOURCE_DIR}/Tests/hiscore/hiscore_persistence_unit_tests.cpp"
+    "cd_hiscore"
+    "${CMAKE_SOURCE_DIR}/src/hiscore_persistence_format.cpp"
 )
 
 # ============================================================================
@@ -950,10 +1556,58 @@ add_test(
 set_tests_properties(sh2_background_animation_campaign PROPERTIES TIMEOUT 700)
 
 add_test(
-    NAME bulletml_parity_test
-    COMMAND "${BULLETML_TEST_EXECUTABLE}"
+    NAME sh2_factory_campaign
+    COMMAND bash "${CMAKE_SOURCE_DIR}/Tests/test_factory_campaign.sh" --emulator mednafen --strict
 )
-set_tests_properties(bulletml_parity_test PROPERTIES TIMEOUT 60)
+set_tests_properties(sh2_factory_campaign PROPERTIES TIMEOUT 700)
+
+add_test(
+    NAME bulletml_parity_test
+    COMMAND bash "${CMAKE_SOURCE_DIR}/Tests/test_native_sh2_campaign.sh"
+            --cd-name noiz2sa_bulletml_parity_ut
+            --emulator mednafen
+            --strict
+            --log "${CMAKE_SOURCE_DIR}/Tests/uts_bulletml_parity.log"
+)
+set_tests_properties(bulletml_parity_test PROPERTIES TIMEOUT 700)
+
+add_test(
+    NAME bulletml_latch_recovery_test
+    COMMAND bash "${CMAKE_SOURCE_DIR}/Tests/test_native_sh2_campaign.sh"
+            --cd-name noiz2sa_bulletml_latch_ut
+            --emulator mednafen
+            --strict
+            --log "${CMAKE_SOURCE_DIR}/Tests/uts_bulletml_latch.log"
+)
+set_tests_properties(bulletml_latch_recovery_test PROPERTIES TIMEOUT 700)
+
+add_test(
+    NAME memory_pressure_policy_test
+    COMMAND bash "${CMAKE_SOURCE_DIR}/Tests/test_native_sh2_campaign.sh"
+            --cd-name noiz2sa_memory_pressure_ut
+            --emulator mednafen
+            --strict
+            --log "${CMAKE_SOURCE_DIR}/Tests/uts_memory_pressure.log"
+)
+set_tests_properties(memory_pressure_policy_test PROPERTIES TIMEOUT 700)
+
+add_test(
+    NAME title_menu_smoke_test
+    COMMAND bash "${CMAKE_SOURCE_DIR}/Tests/test_title_smoke_campaign.sh"
+            --emulator mednafen
+            --strict
+)
+set_tests_properties(title_menu_smoke_test PROPERTIES TIMEOUT 700)
+
+add_test(
+    NAME hiscore_persistence_test
+    COMMAND bash "${CMAKE_SOURCE_DIR}/Tests/test_native_sh2_campaign.sh"
+            --cd-name noiz2sa_hiscore_persistence_ut
+            --emulator mednafen
+            --strict
+            --log "${CMAKE_SOURCE_DIR}/Tests/uts_hiscore_persistence.log"
+)
+set_tests_properties(hiscore_persistence_test PROPERTIES TIMEOUT 700)
 
 add_test(
     NAME bulletml_all_xml_recursive_test

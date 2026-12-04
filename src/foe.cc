@@ -14,6 +14,9 @@
 
 #include "SDL.h"
 #include <stdlib.h>
+#include <string.h>
+#include <srl_memory.hpp>
+#include <srl_log.hpp>
 
 #include "noiz2sa.h"
 #include "screen.h"
@@ -21,85 +24,214 @@
 #include "degutil.h"
 #include "ship.h"
 #include "shot.h"
+#include "foecommand.h"
+#include "bulletml_binary/bulletml_alloc_latch.h"
 #include "frag.h"
 #include "bonus.h"
 #include "soundmanager.h"
 #include "attractmanager.h"
 #include "brgmng_mtd.h"
 #include "letterrender.h"
+#include "memory_factory.h"
 
-#define FOE_MAX 1024
+#define FOE_MAX 512
 #define FOE_TYPE_MAX 4
-#define SHIP_HIT_WIDTH (512 * 512)
+#define SHIP_HIT_RADIUS 512 // PC: SHIP_HIT_WIDTH 512*512
 
-static Foe foe[FOE_MAX];
+// foe[] (42KB) is allocated once at startup rather than as a static array, so
+// it can fall back to LWRAM when HWRAM is tight (see allocateFoePool()).
+static Foe* foe = nullptr;
+static int foeActiveIndices[FOE_MAX];
+static int foeActivePos[FOE_MAX];
+static int foeActiveCount = 0;
 int foeCnt, enNum[FOE_TYPE_MAX];
+int processSpeedDownBulletsNum = DEFAULT_SPEED_DOWN_BULLETS_NUM;
 
-static unsigned long bulletSpawnedActive = 0;
-static unsigned long bulletSpawnedNormal = 0;
-static unsigned long bulletSpawnFailed = 0;
-static unsigned long bulletRemovedOffscreen = 0;
-static unsigned long bulletRemovedHitShip = 0;
+static unsigned long foeSpawnCapped = 0;
 
-static bool bulletHitsShip(const Foe *fe)
+// Per-frame pressure snapshot — read and zeroed by consumeFoePressureStats() each loop.
+static uint32_t sFrameFoeCount = 0;
+static uint32_t sFrameBulletCount = 0;
+static uint32_t sFrameDrawnBullets = 0;
+static uint32_t sFrameCulledBullets = 0;
+static uint32_t sFrameFoeBudget = 0;
+static uint32_t sFrameNonBulletFoeCount = 0;
+static uint32_t sFrameBossTypeFoeCount = 0;
+
+// Runtime foe update budget.  0 = uncapped (process all foes every frame).
+// Adjusted dynamically by noiz2sa.cpp's adaptive controller each tick.
+static int sRuntimeFoeBudgetLimit = 0;
+
+void setFoeBudgetLimit(int limit)
 {
-  // Use closest-point distance to the swept segment [ppos, pos].
-  // This prevents tunneling for fast bullets and includes endpoint contacts.
-  const double startX = (double)fe->ppos.x;
-  const double startY = (double)fe->ppos.y;
-  const double deltaX = (double)(fe->pos.x - fe->ppos.x);
-  const double deltaY = (double)(fe->pos.y - fe->ppos.y);
-  const double shipX = (double)ship.pos.x;
-  const double shipY = (double)ship.pos.y;
-  const double lengthSquared = deltaX * deltaX + deltaY * deltaY;
-
-  if (lengthSquared <= 1.0)
-  {
-    const double pointX = shipX - startX;
-    const double pointY = shipY - startY;
-    const double distSq = pointX * pointX + pointY * pointY;
-    return distSq <= (double)SHIP_HIT_WIDTH;
-  }
-
-  double t = ((shipX - startX) * deltaX + (shipY - startY) * deltaY) / lengthSquared;
-  if (t < 0.0)
-  {
-    t = 0.0;
-  }
-  else if (t > 1.0)
-  {
-    t = 1.0;
-  }
-
-  const double nearestX = startX + deltaX * t;
-  const double nearestY = startY + deltaY * t;
-  const double distX = shipX - nearestX;
-  const double distY = shipY - nearestY;
-  const double distSq = distX * distX + distY * distY;
-
-  return distSq <= (double)SHIP_HIT_WIDTH;
+  sRuntimeFoeBudgetLimit = limit;
 }
 
+// Hard projectile budget for Saturn hardware stability.
+// This keeps moveFoes bounded so ship/foe updates stay responsive under stress.
+// HW_DEBUG caps are intentionally tight: each BOSS-pattern BulletML entity costs
+// ~5ms per tick (9 fire tasks × SH-2 trig, no FPU).  With 363 entities the
+// original 420-cap produced ~424ms/frame = 2 FPS.  Lowering caps here keeps
+// the worst-case moveFoes cost under ~60ms so the Saturn can sustain 15+ FPS.
+#if HW_DEBUG
+static constexpr int kMaxActiveBullets = 48;
+static constexpr int kMaxNormalBullets = 48;
+static constexpr int kMaxBossActiveBullets = 4;
+static constexpr int kMaxTotalProjectiles = 64;
+#else
+static constexpr int kMaxActiveBullets = 160;
+static constexpr int kMaxNormalBullets = 256;
+static constexpr int kMaxBossActiveBullets = 64;
+static constexpr int kMaxTotalProjectiles = 420;
+#endif
+
+// Companion cap for concurrent non-bullet (ZAKO/MIDDLE/BOSS) Foe entities -
+// unlike bullets above, this had no limit at all. Real-hardware soak testing
+// (2026-09-14, HW_DEBUG endless mode) found the exact same per-entity cost
+// mechanism (no SH-2 FPU) applies to regular enemies, not just BOSS-pattern
+// ones: FPS collapsed from ~24 to 2-9 once concurrent non-bullet count passed
+// ~18-20, with boss_peak=0 throughout every collapse episode observed - so
+// this is a general entity-count problem, not boss-specific.
+static constexpr int kMaxNonBulletFoes = NOIZ2SA_MAX_NONBULLET_FOES;
+
+// Every spawn path checks these caps first, so the foe[] pool can never fill.
+static_assert(kMaxTotalProjectiles + kMaxNonBulletFoes + 1 <= FOE_MAX, // +1: the boss
+              "foe[] pool must hold all capped projectiles and enemies");
+
+static int sLiveActiveBullets = 0;
+static int sLiveNormalBullets = 0;
+static int sLiveBossActiveBullets = 0;
+
+int getLiveProjectileCount()
+{
+  return sLiveActiveBullets + sLiveNormalBullets + sLiveBossActiveBullets;
+}
+
+int getActiveFoeCount()
+{
+  return foeActiveCount;
+}
+
+unsigned long getFoeSpawnCappedCount()
+{
+  return foeSpawnCapped;
+}
+
+int getFoePoolCapacity()
+{
+  return FOE_MAX;
+}
+
+int getFoeCommandPoolCachedCount()
+{
+  return (int)getFoeCommandCachedCount();
+}
+
+/** @brief Returns the array index for a foe pointer. */
+static inline int getFoeIndex(const Foe *fe)
+{
+  return (int)(fe - foe);
+}
+
+/** @brief Marks a foe slot as active in the sparse active list. */
+static inline void markFoeSlotActive(const Foe *fe)
+{
+  const int idx = getFoeIndex(fe);
+  if (foeActivePos[idx] >= 0)
+  {
+    return;
+  }
+
+  foeActivePos[idx] = foeActiveCount;
+  foeActiveIndices[foeActiveCount++] = idx;
+}
+
+/** @brief Removes a foe slot from the sparse active list. */
+static void removeFoeSlotActive(const Foe *fe)
+{
+  const int idx = getFoeIndex(fe);
+  const int activePos = foeActivePos[idx];
+  if (activePos < 0)
+  {
+    return;
+  }
+
+  const int lastPos = foeActiveCount - 1;
+  const int lastIdx = foeActiveIndices[lastPos];
+  foeActiveIndices[activePos] = lastIdx;
+  foeActivePos[lastIdx] = activePos;
+  foeActivePos[idx] = -1;
+  foeActiveCount = lastPos;
+}
+
+/** @brief Exactly v >> 8 (arithmetic). GCC calls a library routine (__ashiftrt_r4_8)
+ *  for that on the SH-2, which has no arithmetic shift by 8; shlr8 + sign fix is inline. */
+static inline int asr8(int v)
+{
+  const uint32_t u = (uint32_t)v;
+  return (v >= 0) ? (int)(u >> 8) : (int)~((~u) >> 8);
+}
+
+/** @brief Exactly (v / SCAN_WIDTH * LAYER_WIDTH) >> 8, the playfield pixel of a scan
+ *  coordinate; the signed division costs another library shift, so non-negative
+ *  coordinates (the usual case) take the unsigned path. */
+static inline int scanToLayerX(int v)
+{
+  return (v >= 0) ? (int)((uint32_t)v / SCAN_WIDTH * LAYER_WIDTH >> 8) : asr8(v / SCAN_WIDTH * LAYER_WIDTH);
+}
+
+/** @brief As scanToLayerX, for y. */
+static inline int scanToLayerY(int v)
+{
+  return (v >= 0) ? (int)((uint32_t)v / SCAN_HEIGHT * LAYER_HEIGHT >> 8) : asr8(v / SCAN_HEIGHT * LAYER_HEIGHT);
+}
+
+/** @brief Tests whether a bullet hits the ship, exactly like the PC original. */
+static bool bulletHitsShip(const Foe *fe)
+{
+  return vctTrailHitsPoint(&fe->ppos, &fe->pos, &ship.pos, SHIP_HIT_RADIUS);
+}
+
+/** @brief Removes a foe slot without destroying its command object. */
 static void removeFoeForcedNoDeleteCmd(Foe *fe)
 {
+  if (fe->spc == ACTIVE_BULLET)
+  {
+    if (sLiveActiveBullets > 0)
+      sLiveActiveBullets--;
+  }
+  else if (fe->spc == BULLET)
+  {
+    if (sLiveNormalBullets > 0)
+      sLiveNormalBullets--;
+  }
+  else if (fe->spc == BOSS_ACTIVE_BULLET)
+  {
+    if (sLiveBossActiveBullets > 0)
+      sLiveBossActiveBullets--;
+  }
+
   if (fe->spc == FOE)
   {
     foeCnt--;
     enNum[fe->type]--;
   }
   fe->spc = NOT_EXIST;
+  removeFoeSlotActive(fe);
 }
 
+/** @brief Removes a foe slot and destroys its command object if present. */
 static void removeFoeForced(Foe *fe)
 {
   removeFoeForcedNoDeleteCmd(fe);
   if (fe->cmd)
   {
-    delete fe->cmd;
-    fe->cmd = nullptr;
+    destroyFoeCommand(fe->cmd);
   }
 }
 
+/** @brief Removes a foe unless it is a boss entity. Called from doVanish() inside
+ *  fe->cmd->run(), so the command stays alive: moveFoes() destroys it after run(). */
 void removeFoe(Foe *fe)
 {
   if (fe->type == BOSS_TYPE)
@@ -107,11 +239,47 @@ void removeFoe(Foe *fe)
   removeFoeForcedNoDeleteCmd(fe);
 }
 
+/** @brief Allocates the foe[] pool (HWRAM when it fits with headroom, else LWRAM).
+ *  Call exactly once at startup, before the first initFoes() call - initFoes()
+ *  reads fe->cmd on every slot, so this memory must be zeroed before that first
+ *  call, not just allocated. */
+bool allocateFoePool()
+{
+  if (foe != nullptr)
+  {
+    return true;
+  }
+  // moveFoes() and drawBullets() read every entity every tick, so HWRAM is
+  // faster. Later startup allocations need HWRAM too: with ~8KB left the boot
+  // hangs (log-enabled builds, whose larger code shrinks the heap), so keep a reserve.
+  constexpr size_t kHwramReserve = 64 * 1024;
+  if (SRL::Memory::HighWorkRam::GetFreeSpace() >= sizeof(Foe) * FOE_MAX + kHwramReserve)
+  {
+    foe = allocateHighWorkRamItems<Foe>(FOE_MAX);
+  }
+  if (foe == nullptr)
+  {
+    foe = allocateLowWorkRamItems<Foe>(FOE_MAX);
+  }
+  if (foe == nullptr)
+  {
+    SRL::Logger::LogFatal("[FOE] Failed to allocate foe[%d] pool", FOE_MAX);
+    return false;
+  }
+  SRL::Logger::LogInfo("[FOE] foe[%d] pool at %p, HWRAM free after: %lu", FOE_MAX, (void *)foe,
+                       (unsigned long)SRL::Memory::HighWorkRam::GetFreeSpace());
+  memset(foe, 0, sizeof(Foe) * FOE_MAX);
+  return true;
+}
+
+/** @brief Initialises all foe pools and counters. */
 void initFoes()
 {
-  int i, j;
+  int i;
+  foeActiveCount = 0;
   for (i = 0; i < FOE_MAX; i++)
   {
+    foeActivePos[i] = -1;
     removeFoeForced(&(foe[i]));
   }
   foeCnt = 0;
@@ -119,25 +287,15 @@ void initFoes()
   {
     enNum[i] = 0;
   }
-  bulletSpawnedActive = 0;
-  bulletSpawnedNormal = 0;
-  bulletSpawnFailed = 0;
-  bulletRemovedOffscreen = 0;
-  bulletRemovedHitShip = 0;
-}
-
-void closeFoes()
-{
-  int i, j;
-  for (i = 0; i < FOE_MAX; i++)
-  {
-    if (foe[i].cmd)
-      delete foe[i].cmd;
-  }
+  foeSpawnCapped = 0;
+  sLiveActiveBullets = 0;
+  sLiveNormalBullets = 0;
+  sLiveBossActiveBullets = 0;
 }
 
 static int foeIdx = FOE_MAX;
 
+/** @brief Finds the next free foe slot, or nullptr if the pool is full. */
 static Foe *getNextFoe()
 {
   int i;
@@ -146,25 +304,47 @@ static Foe *getNextFoe()
     foeIdx--;
     if (foeIdx < 0)
       foeIdx = FOE_MAX - 1;
-    if (foe[i].spc == NOT_EXIST)
+    if (foe[foeIdx].spc == NOT_EXIST)
       break;
   }
-  if (i >= FOE_MAX)
-    return nullptr;
-  return &(foe[i]);
+  if (i < FOE_MAX)
+    return &(foe[foeIdx]);
+
+  // Unreachable while the static_assert on the spawn caps holds.
+  return nullptr;
 }
 
-Foe *addFoe(int x, int y, double rank, int d, int spd, int type, int shield,
+Foe *addFoe(int x, int y, Fxp rank, int d, int spd, int type, int shield,
             BulletMLParserBLB *parser)
 {
   int i;
+
+  // Companion cap to the bullet caps above: keeps concurrent non-bullet
+  // enemy count bounded (see kMaxNonBulletFoes comment). Note this also
+  // gates addFoeBossActiveBullet()'s internal addFoe() call, since that
+  // path re-labels the slot as a bullet only *after* addFoe() succeeds -
+  // acceptable here, since denying a spawn while enemy count is already
+  // high is the safe direction regardless of what type it becomes.
+  // The boss is exempt: without it a boss scene never ends (endless insane
+  // mode keeps enemies across scenes); boss bullets have their own cap.
+  if (foeCnt >= kMaxNonBulletFoes && type != BOSS_TYPE)
+  {
+    foeSpawnCapped++;
+    return nullptr;
+  }
+
   Foe *fe = getNextFoe();
   if (!fe)
     return nullptr;
 
   fe->parser = parser;
 
-  fe->cmd = lwnew FoeCommand(parser, fe);
+  fe->cmd = createFoeCommand(parser, fe);
+  if (!fe->cmd)
+  {
+    fe->spc = NOT_EXIST;
+    return nullptr;
+  }
 
   fe->pos.x = x;
   fe->pos.y = y;
@@ -180,34 +360,57 @@ Foe *addFoe(int x, int y, double rank, int d, int spd, int type, int shield,
   fe->color = 0;
   fe->hit = 0;
 
+  markFoeSlotActive(fe);
+
   foeCnt++;
   enNum[type]++;
 
   return fe;
 }
 
-Foe *addFoeBossActiveBullet(int x, int y, double rank,
+Foe *addFoeBossActiveBullet(int x, int y, Fxp rank,
                             int d, int spd, BulletMLParserBLB *parser)
 {
+  const int totalProjectiles = sLiveActiveBullets + sLiveNormalBullets + sLiveBossActiveBullets;
+  if (sLiveBossActiveBullets >= kMaxBossActiveBullets ||
+      totalProjectiles >= kMaxTotalProjectiles)
+  {
+    return nullptr;
+  }
+
   Foe *fe = addFoe(x, y, rank, d, spd, BOSS_TYPE, 0, parser);
   if (!fe)
     return nullptr;
   foeCnt--;
   enNum[BOSS_TYPE]--;
   fe->spc = BOSS_ACTIVE_BULLET;
+  sLiveBossActiveBullets++;
   return fe;
 }
 
-void addFoeActiveBullet(Vector *pos, double rank,
+void addFoeActiveBullet(Vector *pos, Fxp rank,
                         int d, int spd, int color, BulletMLState *state)
 {
+  const int totalProjectiles = sLiveActiveBullets + sLiveNormalBullets + sLiveBossActiveBullets;
+  if (sLiveActiveBullets >= kMaxActiveBullets ||
+      totalProjectiles >= kMaxTotalProjectiles)
+  {
+    destroyBulletMlState(state);
+    return;
+  }
+
   Foe *fe = getNextFoe();
   if (!fe)
   {
-    bulletSpawnFailed++;
+    destroyBulletMlState(state);
     return;
   }
-  fe->cmd = lwnew FoeCommand(state, fe);
+  fe->cmd = createFoeCommand(state, fe);
+  if (!fe->cmd)
+  {
+    destroyBulletMlState(state);
+    return;
+  }
   fe->spos = fe->ppos = fe->pos = *pos;
   fe->vel.x = fe->vel.y = 0;
   fe->rank = rank;
@@ -217,15 +420,22 @@ void addFoeActiveBullet(Vector *pos, double rank,
   fe->type = 0;
   fe->cnt = 0;
   fe->color = color;
-  bulletSpawnedActive++;
+  markFoeSlotActive(fe);
+  sLiveActiveBullets++;
 }
 
-void addFoeNormalBullet(Vector *pos, double rank, int d, int spd, int color)
+void addFoeNormalBullet(Vector *pos, Fxp rank, int d, int spd, int color)
 {
+  const int totalProjectiles = sLiveActiveBullets + sLiveNormalBullets + sLiveBossActiveBullets;
+  if (sLiveNormalBullets >= kMaxNormalBullets ||
+      totalProjectiles >= kMaxTotalProjectiles)
+  {
+    return;
+  }
+
   Foe *fe = getNextFoe();
   if (!fe)
   {
-    bulletSpawnFailed++;
     return;
   }
   fe->cmd = nullptr;
@@ -238,25 +448,32 @@ void addFoeNormalBullet(Vector *pos, double rank, int d, int spd, int color)
   fe->type = 0;
   fe->cnt = 0;
   fe->color = color;
-  bulletSpawnedNormal++;
+  markFoeSlotActive(fe);
+  sLiveNormalBullets++;
 }
 
 #define BULLET_WIPE_WIDTH 7200
 
+/** @brief Removes bullets in a rectangular wipe around the supplied position. */
 static void wipeBullets(Vector *pos, int width)
 {
   int i;
   Foe *fe;
-  for (i = 0; i < FOE_MAX; i++)
+  for (i = 0; i < foeActiveCount;)
   {
-    if (foe[i].spc != ACTIVE_BULLET && foe[i].spc != BULLET)
+    fe = &(foe[foeActiveIndices[i]]);
+    if (fe->spc != ACTIVE_BULLET && fe->spc != BULLET)
+    {
+      i++;
       continue;
-    fe = &(foe[i]);
+    }
     if (vctDist(pos, &(fe->pos)) < width)
     {
       addBonus(&(fe->pos), &(fe->mv));
       removeFoeForced(fe);
+      continue;
     }
+    i++;
   }
 }
 
@@ -270,13 +487,11 @@ static int foeScanSize[] = {
 #define SHOT_SCAN_HEIGHT (SHOT_HEIGHT * 256 * SCAN_HEIGHT / LAYER_HEIGHT / 2)
 static int enemyScore[] = {500, 1000, 5000, 50000};
 
-int processSpeedDownBulletsNum = DEFAULT_SPEED_DOWN_BULLETS_NUM;
-int insanespeed = 0;
-int nowait = 0;
+static int sFoeUpdateCursor = 0;
 
 void moveFoes()
 {
-  int i, j;
+  int j;
   Foe *fe;
   int foeNum = 0;
   int activeBulletNum = 0;
@@ -284,11 +499,70 @@ void moveFoes()
   int bossActiveBulletNum = 0;
   int mx, my;
   int wl;
-  for (i = 0; i < FOE_MAX; i++)
+
+#if HW_DEBUG
+  static uint32_t sFoeProbeFrames = 0u;
+  const bool probeFoe = (sFoeProbeFrames < 3u);
+  if (probeFoe)
   {
-    if (foe[i].spc == NOT_EXIST)
-      continue;
-    fe = &(foe[i]);
+    SRL::Logger::LogInfo("[FOE] begin frame=%lu active=%d cursor=%d", (unsigned long)sFoeProbeFrames, foeActiveCount, sFoeUpdateCursor);
+  }
+#endif
+
+  int updateBudget = foeActiveCount;
+
+  // Snapshot entity pressure for this tick before any removals.
+  sFrameFoeCount = (uint32_t)foeActiveCount;
+  sFrameBulletCount = (uint32_t)(sLiveActiveBullets + sLiveNormalBullets + sLiveBossActiveBullets);
+  sFrameNonBulletFoeCount = sFrameFoeCount - sFrameBulletCount;
+  sFrameBossTypeFoeCount = (uint32_t)enNum[BOSS_TYPE];
+
+#if NOIZ2SA_PERF_MODE
+  if (status == IN_GAME || status == GAMEOVER || status == PAUSE)
+  {
+    if (updateBudget > NOIZ2SA_FOE_UPDATE_BUDGET)
+    {
+      updateBudget = NOIZ2SA_FOE_UPDATE_BUDGET;
+    }
+  }
+#endif
+
+  // Adaptive runtime budget (applied on top of compile-time PERF_MODE limit).
+  // 0 means uncapped. When set, the cursor round-robin ensures all foes are
+  // visited across consecutive frames even when the budget clips a single tick.
+  if (sRuntimeFoeBudgetLimit > 0 && updateBudget > sRuntimeFoeBudgetLimit)
+  {
+    updateBudget = sRuntimeFoeBudgetLimit;
+  }
+  sFrameFoeBudget = (uint32_t)updateBudget;
+
+  if (foeActiveCount > 0 && sFoeUpdateCursor >= foeActiveCount)
+  {
+    sFoeUpdateCursor = 0;
+  }
+
+  // Uncapped (all of gameplay): walk the list once from 0. A removal swaps the last,
+  // not yet moved, entry into slot i, so each foe moves once. A wrapping cursor would
+  // swap in one that already moved this tick (moved twice, another not at all).
+  const bool capped = updateBudget < foeActiveCount;
+  int i = capped ? sFoeUpdateCursor : 0;
+  int processed = 0;
+  while (foeActiveCount > 0 && (capped ? processed < updateBudget : i < foeActiveCount))
+  {
+    if (i >= foeActiveCount)
+    {
+      i = 0;
+    }
+
+    processed++;
+    fe = &(foe[foeActiveIndices[i]]);
+
+#if HW_DEBUG
+    if (probeFoe && processed <= 20)
+    {
+      SRL::Logger::LogInfo("[FOE] step p=%d i=%d type=%d spc=%d cmd=%d", processed, i, fe->type, fe->spc, fe->cmd ? 1 : 0);
+    }
+#endif
 
     if (fe->type < 0 || fe->type >= FOE_TYPE_MAX)
     {
@@ -296,31 +570,80 @@ void moveFoes()
       continue;
     }
 
+    if (fe->spc == FOE && !fe->cmd && fe->parser && !hasBulletMlAllocFailureLatched())
+    {
+      fe->cmd = createFoeCommand(fe->parser, fe);
+      if (!fe->cmd)
+      {
+        removeFoeForced(fe);
+        continue;
+      }
+    }
+
     if (fe->cmd)
     {
       if (fe->type == BOSS_TYPE)
       {
-        if (fe->cmd->isEnd())
+        if (hasBulletMlAllocFailureLatched())
         {
-          delete fe->cmd;
-          fe->cmd = lwnew FoeCommand(fe->parser, fe);
+          destroyFoeCommand(fe->cmd);
+        }
+        else if (fe->cmd->isEnd())
+        {
+          destroyFoeCommand(fe->cmd);
+          fe->cmd = createFoeCommand(fe->parser, fe);
+          if (!fe->cmd)
+          {
+            removeFoeForced(fe);
+            continue;
+          }
           // fe->cmd->reset();
         }
       }
-      fe->cmd->run();
+      {
+        if (hasBulletMlAllocFailureLatched())
+        {
+          // Keep simulation alive after BulletML OOM by skipping command execution.
+          // Remove BulletML bullet carriers; keep enemies visible to preserve gameplay readability.
+          if (fe->spc == ACTIVE_BULLET || fe->spc == BOSS_ACTIVE_BULLET)
+          {
+            removeFoeForced(fe);
+            continue;
+          }
+          if (fe->spc == FOE)
+          {
+            destroyFoeCommand(fe->cmd);
+          }
+        }
+        else
+        {
+#if HW_DEBUG
+        if (probeFoe && processed <= 20)
+        {
+          SRL::Logger::LogInfo("[FOE] cmd-run p=%d hwfree=%u", processed, (unsigned)SRL::Memory::HighWorkRam::GetFreeSpace());
+        }
+#endif
+        fe->cmd->run();
+#if HW_DEBUG
+        if (probeFoe && processed <= 20)
+        {
+          SRL::Logger::LogInfo("[FOE] cmd-done p=%d", processed);
+        }
+#endif
+        }
+      }
       if (fe->spc == NOT_EXIST)
       {
         if (fe->cmd)
         {
-          delete fe->cmd;
-          fe->cmd = nullptr;
+          destroyFoeCommand(fe->cmd);
         }
         continue;
       }
     }
     const int dir = fe->d & (DIV - 1);
-    mx = ((sctbl[dir] * fe->spd) >> 8) + fe->vel.x;
-    my = -((sctbl[(dir + 256) & (DIV - 1)] * fe->spd) >> 8) + fe->vel.y;
+    mx = asr8(sctbl[dir] * fe->spd) + fe->vel.x;
+    my = -asr8(sctbl[(dir + 256) & (DIV - 1)] * fe->spd) + fe->vel.y;
     fe->pos.x += mx;
     fe->pos.y += my;
     fe->mv.x = mx;
@@ -333,6 +656,13 @@ void moveFoes()
     fe->ppos.x = fe->pos.x - (mx << wl);
     fe->ppos.y = fe->pos.y - (my << wl);
     fe->cnt++;
+
+#if HW_DEBUG
+    if (probeFoe && processed <= 20)
+    {
+      SRL::Logger::LogInfo("[FOE] moved p=%d cnt=%d", processed, fe->cnt);
+    }
+#endif
 
     if (fe->spc == FOE)
     {
@@ -357,7 +687,7 @@ void moveFoes()
               addEnemyFrag(&(fe->pos), mx, my, fe->type);
               if (fe->type == BOSS_TYPE)
               {
-                bossDestroied();
+                bossDestroyed();
                 playChunk(3);
               }
               else
@@ -365,11 +695,16 @@ void moveFoes()
                 playChunk(2);
               }
               removeFoeForced(fe);
-              continue;
+              break; // dead: later shots in this frame must not kill it again
             }
             playChunk(1);
           }
         }
+      }
+      if (fe->spc == NOT_EXIST)
+      {
+        // Removal swapped another foe into slot i; process it without i++.
+        continue;
       }
     }
     else
@@ -389,45 +724,56 @@ void moveFoes()
 
       const bool didHit = bulletHitsShip(fe);
 
+    #if HW_DEBUG
+      if (probeFoe && processed <= 20)
+      {
+        SRL::Logger::LogInfo("[FOE] shipcheck p=%d hit=%d", processed, didHit ? 1 : 0);
+      }
+    #endif
+
       if (didHit)
       {
-        bulletRemovedHitShip++;
         destroyShip();
       }
     }
     if (fe->ppos.x < 0 || fe->ppos.x >= SCAN_WIDTH_8 ||
         fe->ppos.y < 0 || fe->ppos.y >= SCAN_HEIGHT_8)
     {
-      if (fe->spc == ACTIVE_BULLET || fe->spc == BULLET || fe->spc == BOSS_ACTIVE_BULLET)
-      {
-        bulletRemovedOffscreen++;
-      }
       removeFoeForced(fe);
       continue;
     }
     foeNum++;
+    i++;
   }
 
-  // A game speed becomes slow as many bullets appears.
+  sFoeUpdateCursor = (foeActiveCount > 0) ? (i % foeActiveCount) : 0;
+
+  // A game speed becomes slow as many bullets appears (PC/GP32 moveFoes()).
   interval = INTERVAL_BASE;
-  if (!insane && !nowait && foeNum > processSpeedDownBulletsNum)
+  if (!insane && foeNum > processSpeedDownBulletsNum)
   {
-    interval += (foeNum - processSpeedDownBulletsNum) * INTERVAL_BASE /
-                processSpeedDownBulletsNum;
+    interval += (foeNum - processSpeedDownBulletsNum) * INTERVAL_BASE / processSpeedDownBulletsNum;
     if (interval > INTERVAL_BASE * 2)
       interval = INTERVAL_BASE * 2;
   }
+
+#if HW_DEBUG
+  if (probeFoe)
+  {
+    SRL::Logger::LogInfo("[FOE] end frame=%lu processed=%d foeNum=%d active=%d cursor=%d", (unsigned long)sFoeProbeFrames, processed, foeNum, foeActiveCount, sFoeUpdateCursor);
+    sFoeProbeFrames++;
+  }
+#endif
+
 }
 
 void clearFoes()
 {
   int i;
   Foe *fe;
-  for (i = 0; i < FOE_MAX; i++)
+  for (i = 0; i < foeActiveCount;)
   {
-    if (foe[i].spc == NOT_EXIST)
-      continue;
-    fe = &(foe[i]);
+    fe = &(foe[foeActiveIndices[i]]);
     addClearFrag(&(fe->pos), &(fe->mv));
     removeFoeForced(fe);
   }
@@ -437,12 +783,15 @@ void clearFoesZako()
 {
   int i;
   Foe *fe;
-  for (i = 0; i < FOE_MAX; i++)
+  for (i = 0; i < foeActiveCount;)
   {
-    if (foe[i].spc == NOT_EXIST ||
-        foe[i].type == BOSS_TYPE || foe[i].spc == BOSS_ACTIVE_BULLET)
+    fe = &(foe[foeActiveIndices[i]]);
+    if (fe->spc == NOT_EXIST ||
+        fe->type == BOSS_TYPE || fe->spc == BOSS_ACTIVE_BULLET)
+    {
+      i++;
       continue;
-    fe = &(foe[i]);
+    }
     addClearFrag(&(fe->pos), &(fe->mv));
     removeFoeForced(fe);
   }
@@ -453,16 +802,26 @@ void drawBulletsWake()
   int i;
   Foe *fe;
   int x, y, sx, sy;
-  for (i = 0; i < FOE_MAX; i++)
+  for (i = 0; i < foeActiveCount; i++)
   {
-    if (foe[i].spc == NOT_EXIST || foe[i].spc == FOE || foe[i].cnt >= 64)
+    fe = &(foe[foeActiveIndices[i]]);
+    if (fe->spc == NOT_EXIST || fe->spc == FOE || fe->cnt >= 64)
       continue;
-    fe = &(foe[i]);
     x = (fe->pos.x / SCAN_WIDTH * LAYER_WIDTH) >> 8;
     y = (fe->pos.y / SCAN_HEIGHT * LAYER_HEIGHT) >> 8;
     sx = (fe->spos.x / SCAN_WIDTH * LAYER_WIDTH) >> 8;
     sy = (fe->spos.y / SCAN_HEIGHT * LAYER_HEIGHT) >> 8;
-    drawLine(x, y, sx, sy, 13 - fe->cnt / 5, 1, l1buf);
+
+    // Skip wake lines fully outside the playfield on the same side.
+    if ((x < 0 && sx < 0) ||
+        (x >= LAYER_WIDTH && sx >= LAYER_WIDTH) ||
+        (y < 0 && sy < 0) ||
+        (y >= LAYER_HEIGHT && sy >= LAYER_HEIGHT))
+    {
+      continue;
+    }
+
+    drawLine(x, y, sx, sy, 13 - fe->cnt / 5, 1, buf);
   }
 }
 
@@ -478,11 +837,11 @@ void drawFoes()
   int x, y, px, py;
   int sz, cl1, cl2;
   int d, md, di;
-  for (i = 0; i < FOE_MAX; i++)
+  for (i = 0; i < foeActiveCount; i++)
   {
-    if (foe[i].spc != FOE)
+    fe = &(foe[foeActiveIndices[i]]);
+    if (fe->spc != FOE)
       continue;
-    fe = &(foe[i]);
     x = (fe->pos.x / SCAN_WIDTH * LAYER_WIDTH) >> 8;
     y = (fe->pos.y / SCAN_HEIGHT * LAYER_HEIGHT) >> 8;
     if (fe->cnt < 16)
@@ -499,14 +858,14 @@ void drawFoes()
     {
       cl1 = FOE_HIT_COLOR;
     }
-    drawBox(x, y, sz, sz, cl1, cl2, l1buf);
+    drawBox(x, y, sz, sz, cl1, cl2, buf);
     d = (fe->cnt * 8) << 4;
     md = (DIV << 4) / fe->shield;
     sz /= 3;
     for (j = 0; j < fe->shield; j++, d += md)
     {
       di = (d >> 4) & (DIV - 1);
-      drawBox(x + ((sctbl[di] * sz) >> 7), y + ((sctbl[di + DIV / 4] * sz) >> 7), sz, sz, cl1, cl2, l1buf);
+      drawBox(x + ((sctbl[di] * sz) >> 7), y + ((sctbl[di + DIV / 4] * sz) >> 7), sz, sz, cl1, cl2, buf);
     }
   }
 }
@@ -521,6 +880,7 @@ static int bulletColor[BULLET_COLOR_NUM][2] = {
 
 #define BULLET_WIDTH (6 / SCREEN_DIVISOR)
 
+/** @brief Draws a 3x3 debug box for foe and bullet markers. */
 static void drawBox3x3(int x, int y,
                        Canvas::Pixel color1, Canvas::Pixel color2, Canvas::Pixel *target)
 {
@@ -554,6 +914,32 @@ static void drawBox3x3(int x, int y,
     return;
 
   ptr = x + y * LAYER_WIDTH;
+  if (width == 3 && height == 3)
+  {
+    // Unclipped: two stores per row instead of three (target is write-through RAM,
+    // every store is a bus write). The 160-byte pitch keeps the rows' alignment.
+    uint8_t *p = (uint8_t *)target + ptr;
+    if (((uintptr_t)p & 1u) == 0u)
+    {
+      storePixels2(p, color2, color2);
+      p[2] = color2;
+      storePixels2(p + LAYER_WIDTH, color2, color1);
+      p[LAYER_WIDTH + 2] = color2;
+      storePixels2(p + 2 * LAYER_WIDTH, color2, color1);
+      p[2 * LAYER_WIDTH + 2] = color2;
+    }
+    else
+    {
+      p[0] = color2;
+      storePixels2(p + 1, color2, color2);
+      p[LAYER_WIDTH] = color2;
+      storePixels2(p + LAYER_WIDTH + 1, color1, color2);
+      p[2 * LAYER_WIDTH] = color2;
+      storePixels2(p + 2 * LAYER_WIDTH + 1, color1, color2);
+    }
+    return;
+  }
+
   target[ptr] = color2;
   target[ptr + 1] = color2;
   if (width > 2)
@@ -573,6 +959,7 @@ static void drawBox3x3(int x, int y,
     if (width > 2)
       target[ptr + 2] = color2;
   }
+
 }
 
 void drawBullets()
@@ -582,20 +969,47 @@ void drawBullets()
   int x, y;
   int bc;
   int drawnBulletNum = 0;
-  for (i = 0; i < FOE_MAX; i++)
+  int culledBulletNum = 0;
+  for (i = 0; i < foeActiveCount; i++)
   {
-    if (foe[i].spc == NOT_EXIST || foe[i].spc == FOE)
+    fe = &(foe[foeActiveIndices[i]]);
+    if (fe->spc == NOT_EXIST || fe->spc == FOE)
       continue;
-    fe = &(foe[i]);
     bc = fe->color % BULLET_COLOR_NUM;
-    x = ((fe->pos.x / SCAN_WIDTH * LAYER_WIDTH) >> 8) - (BULLET_WIDTH / 2);
-    y = ((fe->pos.y / SCAN_HEIGHT * LAYER_HEIGHT) >> 8) - (BULLET_WIDTH / 2);
+    x = scanToLayerX(fe->pos.x) - (BULLET_WIDTH / 2);
+    y = scanToLayerY(fe->pos.y) - (BULLET_WIDTH / 2);
+
+    // Cull bullets whose bounding box is entirely off-screen.
+    // Their simulation (position, BulletML) already ran in moveFoes(); only the draw is skipped.
+    if (x + BULLET_WIDTH <= 0 || x >= LAYER_WIDTH ||
+        y + BULLET_WIDTH <= 0 || y >= LAYER_HEIGHT)
+    {
+      culledBulletNum++;
+      continue;
+    }
+
     drawBox3x3(x, y, bulletColor[bc][0], bulletColor[bc][1], buf);
     drawnBulletNum++;
   }
+  if (drawnBulletNum > 0)
+  {
+    markPlayfieldDirty(); // once, not per bullet (whole layer; the frame marks it anyway)
+  }
+  sFrameDrawnBullets = (uint32_t)drawnBulletNum;
+  sFrameCulledBullets = (uint32_t)culledBulletNum;
 }
 
-void drawBulletDebugOverlay()
+void consumeFoePressureStats(FoePressureStats *outStats)
 {
-  // Keep hook available for future diagnostics, disabled by default.
+  outStats->foeCount          = sFrameFoeCount;
+  outStats->bulletCount       = sFrameBulletCount;
+  outStats->drawnBullets      = sFrameDrawnBullets;
+  outStats->culledBullets     = sFrameCulledBullets;
+  outStats->foeBudget         = sFrameFoeBudget;
+  outStats->nonBulletFoeCount = sFrameNonBulletFoeCount;
+  outStats->bossTypeFoeCount  = sFrameBossTypeFoeCount;
+  sFrameFoeCount = sFrameBulletCount = sFrameDrawnBullets = sFrameCulledBullets = 0;
+  sFrameFoeBudget = 0;
+  sFrameNonBulletFoeCount = sFrameBossTypeFoeCount = 0;
 }
+

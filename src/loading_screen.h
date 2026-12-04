@@ -1,8 +1,6 @@
 /*
  * Copyright 2002 Kenta Cho. All rights reserved.
- */
-
-/**
+ *
  * Loading screen manager header.
  *
  * Centralises every aspect of the boot-time loading screen:
@@ -11,8 +9,7 @@
  * touching any other game code.
  */
 
-#ifndef NOIZ2SA_LOADING_SCREEN_H_
-#define NOIZ2SA_LOADING_SCREEN_H_
+#pragma once
 
 #include <stdint.h>
 
@@ -60,21 +57,34 @@ public:
     static constexpr int kMaxHistoryLines = 4;
     static constexpr int kMaxStepText = 47;
 
-    // Constructs with sensible defaults matching the original hard-coded values.
+    /** @brief Constructs with sensible defaults matching the original hard-coded values. */
     LoadingScreen();
 
-    // Constructs with a fully custom layout.
+    /** @brief Constructs with a fully custom layout. */
     explicit LoadingScreen(const LoadingLayout &layout);
 
-    // Display the loading screen with current progress.
-    // Clamps percent to [0, 100]. Substitutes "Loading" when step is nullptr.
+    /**
+     * @brief Displays the loading screen with current progress.
+     * @param step Current loading step text, or nullptr for the default label.
+     * @param percent Progress percentage, clamped to [0, 100].
+     */
     void Update(const char *step, int percent);
 
-    // Clear the loading overlay and restore the post-load background colour.
+    /** @brief Clears the loading overlay and restores the post-load background colour. */
     void Clear();
 
-    // Read-only access to the active layout (useful for debugging or tests).
+    /** @brief Returns read-only access to the active layout. */
     const LoadingLayout &GetLayout() const { return _layout; }
+
+    /**
+     * @brief Enable or disable the per-update VDP frame sync.
+     *
+     * SRL::Core::Synchronize() deadlocks in Mednafen after VDP2 layers are
+     * configured by initSDL(). Call SetSyncEnabled(false) before initSDL()
+     * to skip the sync during the VDP-heavy loading phase while keeping all
+     * visual progress updates working via natural VBLank refresh.
+     */
+    void SetSyncEnabled(bool enabled) { _syncEnabled = enabled; }
 
 private:
     void PushHistory(const char *step);
@@ -83,9 +93,10 @@ private:
     LoadingLayout _layout;
     int _historyCount;
     char _history[kMaxHistoryLines][kMaxStepText + 1];
+    bool _syncEnabled;
 };
 
 // Global loading screen instance; defined in loading_screen.cpp.
 extern LoadingScreen g_loadingScreen;
 
-#endif // NOIZ2SA_LOADING_SCREEN_H_
+

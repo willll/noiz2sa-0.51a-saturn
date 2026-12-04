@@ -29,12 +29,12 @@
 Ship ship;
 
 #define SHIP_SPEED (1280 / SCREEN_DIVISOR)
-// #define SHIP_SPEED (insanespeed ? 1280 : (1280 / SCREEN_DIVISOR))
 #define SHIP_SLOW_SPEED (640 / SCREEN_DIVISOR)
-// #define SHIP_SLOW_SPEED (insanespeed ? 640 : (640 / SCREEN_DIVISOR))
 #define SHIP_SLOW_DOWN (64 / SCREEN_DIVISOR)
-// #define SHIP_SLOW_DOWN (insanespeed ? 64 : (64 / SCREEN_DIVISOR))
 
+#define SHIP_INVINCIBLE_CNT_BASE 240
+
+/** @brief Initialises the player ship state. */
 void initShip()
 {
   ship.pos.x = (SCAN_WIDTH / 2) << 8;
@@ -42,7 +42,9 @@ void initShip()
   ship.cnt = 0;
   ship.shotCnt = -1;
   ship.speed = SHIP_SPEED;
-  ship.invCnt = 0;
+  ship.invCnt = SHIP_INVINCIBLE_CNT_BASE * (100 - scene) / 100;
+  if (ship.invCnt < 0)
+    ship.invCnt = 0;
 }
 
 #define SHOT_INTERVAL 3
@@ -61,6 +63,7 @@ static int shipMv[8][2] = {
     {-181, -181},
 };
 
+/** @brief Advances the ship position and handles movement/shooting input. */
 void moveShip()
 {
   int pad = getPadState();
@@ -104,7 +107,8 @@ void moveShip()
       break;
     }
   }
-  if (btn & PAD_BUTTON1)
+  const bool wantsShot = (btn & PAD_BUTTON1) || NOIZ2SA_ENABLE_AUTO_SHOT;
+  if (wantsShot)
   {
     if (ship.shotCnt < 0 && status == IN_GAME)
     {
@@ -151,21 +155,30 @@ void moveShip()
   }
 
   ship.cnt++;
-  ship.invCnt = 0;
+  if (ship.invCnt > 0)
+    ship.invCnt--;
 }
 
 #define SHIP_DRAW_WIDTH (6 / SCREEN_DIVISOR)
 #define SHIP_DRUM_WIDTH (15 / SCREEN_DIVISOR)
 #define SHIP_DRUM_SIZE (4 / SCREEN_DIVISOR)
 
+/** @brief Draws the player ship. */
 void drawShip()
 {
   int x, y, d;
   int i;
+  int ic;
   x = (ship.pos.x / SCAN_WIDTH * LAYER_WIDTH) >> 8;
   y = (ship.pos.y / SCAN_HEIGHT * LAYER_HEIGHT) >> 8;
   d = (ship.cnt * 8) & (DIV / 8 - 1);
   d -= DIV / 4;
+  ic = ship.invCnt & 31;
+  if (ic > 0 && ic < 16)
+  {
+    drawBox(x, y, SHIP_DRAW_WIDTH, SHIP_DRAW_WIDTH, 16 * 2 - 1, 16 * 4 - 5, buf);
+    return;
+  }
   for (i = 0; i < 4; i++)
   {
     d &= (DIV - 1);
@@ -183,26 +196,37 @@ void drawShip()
   }
 }
 
+/** @brief Destroys the ship and triggers the appropriate transition. */
 void destroyShip()
 {
-  if (status != IN_GAME)
+  if (status != IN_GAME || ship.invCnt > 0)
   {
     return;
   }
+#if NOIZ2SA_ENABLE_INVINCIBLE
+  return;
+#endif
+#if HW_DEBUG
+  return;
+#endif
   addShipFrag(&(ship.pos));
   playChunk(4);
   resetBonusScore();
   if (decrementShip())
   {
+    SRL::Logger::LogWarning("[STATE] destroyShip() triggered GAMEOVER transition");
     initGameover();
   }
   else
   {
-    ship.invCnt = 0;
+    ship.invCnt = SHIP_INVINCIBLE_CNT_BASE * (100 - scene) / 100;
+    if (ship.invCnt < 0)
+      ship.invCnt = 0;
     clearFoesZako();
   }
 }
 
+/** @brief Returns the player's direction index toward a target point. */
 int getPlayerDeg(int x, int y)
 {
   return getDeg(ship.pos.x - x, ship.pos.y - y);

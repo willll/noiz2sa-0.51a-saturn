@@ -27,7 +27,9 @@
 #include "letterrender.h"
 #include "attractmanager.h"
 #include "gamepad.h"
+#include "graphics_factory.h"
 #include "canvas_palette.h"
+
 
 using namespace SRL::Math::Types;
 
@@ -39,15 +41,19 @@ static SRL_Surface layerSurface;
 static SRL_Surface lpanelSurface;
 static SRL_Surface rpanelSurface;
 
-static Canvas::Pixel **smokeBuf = nullptr;
-// Frame buffers allocated from LWRAM (0x00200000, 1MB) to preserve main RAM heap for BLB parsers
-static Canvas::Pixel *pbuf  = nullptr;
+// l1buf: the smoke trail layer (HWRAM, else LWRAM); l2buf: unused, LWRAM.
 Canvas::Pixel *l1buf = nullptr;
 Canvas::Pixel *l2buf = nullptr;
+// buf is the playfield sprite layer, written every frame by CPU (memset + draw calls).
+// Declared as a static BSS array so it lives in HWRAM (0x06xxxxxx, 32-bit bus) BEFORE
+// __heap_start, completely outside the TLSF pool.  This gives ~2× faster memset than
+// LWRAM (16-bit bus) without any risk of overwriting TLSF metadata.
+// IMPORTANT: keep this array ≤ lyrSize bytes; do NOT resize SCREEN_DIVISOR without
+//            updating this declaration.
+alignas(4) static Canvas::Pixel gBufStorage[LAYER_WIDTH * LAYER_HEIGHT]; // word-wise fade/clear
 Canvas::Pixel *buf   = nullptr;
 Canvas::Pixel *lpbuf = nullptr;
 Canvas::Pixel *rpbuf = nullptr;
-static Canvas::Pixel smokeFallback = 0;
 static SDL_Rect layerRect, layerClearRect;
 static SDL_Rect lpanelRect, rpanelRect, panelClearRect;
 static void *panelLayerVram = nullptr;
@@ -69,6 +75,7 @@ struct PendingLineCommand
 static constexpr int MAX_PENDING_LINE_COMMANDS = 512;
 static PendingLineCommand pendingLineCommands[MAX_PENDING_LINE_COMMANDS];
 static int pendingLineCommandCount = 0;
+static ScreenVdpPerfStats gScreenVdpPerfStats{};
 
 // Handle TGA images in ISO 8:3 format
 #define SPRITE_NUM 7
@@ -85,6 +92,7 @@ static const char *spriteFile[SPRITE_NUM] = {
     "TITLEA.TGA",
 };
 
+/** @brief Uploads sprite pixels to an RGB555 texture and returns the texture index. */
 static int32_t loadSpriteTextureRGB555(SRL::Bitmap::BitmapInfo &info, const uint8_t *srcPixels)
 {
   if (srcPixels == nullptr || info.Width == 0 || info.Height == 0)
@@ -147,10 +155,12 @@ static int32_t loadSpriteTextureRGB555(SRL::Bitmap::BitmapInfo &info, const uint
   return textureIndex;
 }
 
+/** @brief Queues a line draw command for later hardware submission. */
 static void queueHardwareLineCommand(int x1, int y1, int x2, int y2, Canvas::Pixel lineColor)
 {
   if (pendingLineCommandCount >= MAX_PENDING_LINE_COMMANDS)
   {
+    gScreenVdpPerfStats.vdp1SubmitFailures++;
     return;
   }
 
@@ -160,8 +170,10 @@ static void queueHardwareLineCommand(int x1, int y1, int x2, int y2, Canvas::Pix
   pendingLineCommands[pendingLineCommandCount].y2 = (int16_t)y2;
   pendingLineCommands[pendingLineCommandCount].color = lineColor;
   pendingLineCommandCount++;
+  gScreenVdpPerfStats.lineCommandsSubmitted++;
 }
 
+/** @brief Flushes queued line commands to the hardware renderer. */
 static void flushHardwareLineCommands()
 {
   const int16_t lineSort = 500;
@@ -174,11 +186,14 @@ static void flushHardwareLineCommands()
     const int16_t sceneX2 = (int16_t)(layerRect.x + line.x2 - (SCREEN_WIDTH / 2));
     const int16_t sceneY2 = (int16_t)(layerRect.y + line.y2 - (SCREEN_HEIGHT / 2));
 
-    SRL::Scene2D::DrawLine(
+    if (!SRL::Scene2D::DrawLine(
         Vector2D(Fxp::Convert(sceneX1), Fxp::Convert(sceneY1)),
         Vector2D(Fxp::Convert(sceneX2), Fxp::Convert(sceneY2)),
         color[line.color],
-        Fxp::Convert(lineSort));
+        Fxp::Convert(lineSort)))
+    {
+      gScreenVdpPerfStats.vdp1SubmitFailures++;
+    }
   }
 
   pendingLineCommandCount = 0;
@@ -186,6 +201,7 @@ static void flushHardwareLineCommands()
 
 
 
+/** @brief Draws a polygon with both windings so it remains visible from either side. */
 static inline void drawHardwarePolygonDoubleSided(SRL::Math::Types::Vector2D points[4],
                                                   const bool fill,
                                                   const SRL::Types::HighColor &polyColor,
@@ -197,10 +213,18 @@ static inline void drawHardwarePolygonDoubleSided(SRL::Math::Types::Vector2D poi
       points[2],
       points[1]};
 
-  SRL::Scene2D::DrawPolygon(points, fill, polyColor, sort);
-  SRL::Scene2D::DrawPolygon(reversePoints, fill, polyColor, sort);
+  gScreenVdpPerfStats.polygonsSubmitted += 2;
+  if (!SRL::Scene2D::DrawPolygon(points, fill, polyColor, sort))
+  {
+    gScreenVdpPerfStats.vdp1SubmitFailures++;
+  }
+  if (!SRL::Scene2D::DrawPolygon(reversePoints, fill, polyColor, sort))
+  {
+    gScreenVdpPerfStats.vdp1SubmitFailures++;
+  }
 }
 
+/** @brief Draws a thick line using layered quads for hardware rendering. */
 static bool drawHardwareThickLine(int x1, int y1, int x2, int y2, int width,
                                   Canvas::Pixel fillColor, Canvas::Pixel borderColor,
                                   int offsetX, int offsetY, int16_t sort)
@@ -210,45 +234,46 @@ static bool drawHardwareThickLine(int x1, int y1, int x2, int y2, int width,
     return false;
   }
 
-  const float dx = (float)(x2 - x1);
-  const float dy = (float)(y2 - y1);
-  const float len = sqrtf((dx * dx) + (dy * dy));
-  if (len <= 0.0001f)
+  const Fxp dx = Fxp::Convert(x2 - x1);
+  const Fxp dy = Fxp::Convert(y2 - y1);
+  const Fxp len = (dx * dx + dy * dy).Sqrt();
+  if (len <= Fxp::Convert(0.0001f))
   {
     return false;
   }
 
-  const float nx = -dy / len;
-  const float ny = dx / len;
+  const Fxp nx = -dy / len;
+  const Fxp ny = dx / len;
 
-  const float outerHalf = (float)width * 0.5f;
-  const float innerHalf = outerHalf - 1.0f;
+  const Fxp outerHalf = Fxp::Convert(width) * 0.5f;
+  const Fxp innerHalf = outerHalf - 1.0f;
 
-  const float sx1 = (float)(offsetX + x1 - (SCREEN_WIDTH / 2));
-  const float sy1 = (float)(offsetY + y1 - (SCREEN_HEIGHT / 2));
-  const float sx2 = (float)(offsetX + x2 - (SCREEN_WIDTH / 2));
-  const float sy2 = (float)(offsetY + y2 - (SCREEN_HEIGHT / 2));
+  const Fxp sx1 = Fxp::Convert(offsetX + x1 - (SCREEN_WIDTH / 2));
+  const Fxp sy1 = Fxp::Convert(offsetY + y1 - (SCREEN_HEIGHT / 2));
+  const Fxp sx2 = Fxp::Convert(offsetX + x2 - (SCREEN_WIDTH / 2));
+  const Fxp sy2 = Fxp::Convert(offsetY + y2 - (SCREEN_HEIGHT / 2));
 
   SRL::Math::Types::Vector2D outerRect[4] = {
-      SRL::Math::Types::Vector2D(Fxp::Convert(sx1 + (nx * outerHalf)), Fxp::Convert(sy1 + (ny * outerHalf))),
-      SRL::Math::Types::Vector2D(Fxp::Convert(sx2 + (nx * outerHalf)), Fxp::Convert(sy2 + (ny * outerHalf))),
-      SRL::Math::Types::Vector2D(Fxp::Convert(sx2 - (nx * outerHalf)), Fxp::Convert(sy2 - (ny * outerHalf))),
-      SRL::Math::Types::Vector2D(Fxp::Convert(sx1 - (nx * outerHalf)), Fxp::Convert(sy1 - (ny * outerHalf)))};
+      SRL::Math::Types::Vector2D(sx1 + (nx * outerHalf), sy1 + (ny * outerHalf)),
+      SRL::Math::Types::Vector2D(sx2 + (nx * outerHalf), sy2 + (ny * outerHalf)),
+      SRL::Math::Types::Vector2D(sx2 - (nx * outerHalf), sy2 - (ny * outerHalf)),
+      SRL::Math::Types::Vector2D(sx1 - (nx * outerHalf), sy1 - (ny * outerHalf))};
   drawHardwarePolygonDoubleSided(outerRect, true, color[borderColor], Fxp::Convert(sort));
 
-  if (innerHalf > 0.0f)
+  if (innerHalf > Fxp::Convert(0))
   {
     SRL::Math::Types::Vector2D innerRect[4] = {
-        SRL::Math::Types::Vector2D(Fxp::Convert(sx1 + (nx * innerHalf)), Fxp::Convert(sy1 + (ny * innerHalf))),
-        SRL::Math::Types::Vector2D(Fxp::Convert(sx2 + (nx * innerHalf)), Fxp::Convert(sy2 + (ny * innerHalf))),
-        SRL::Math::Types::Vector2D(Fxp::Convert(sx2 - (nx * innerHalf)), Fxp::Convert(sy2 - (ny * innerHalf))),
-        SRL::Math::Types::Vector2D(Fxp::Convert(sx1 - (nx * innerHalf)), Fxp::Convert(sy1 - (ny * innerHalf)))};
+        SRL::Math::Types::Vector2D(sx1 + (nx * innerHalf), sy1 + (ny * innerHalf)),
+        SRL::Math::Types::Vector2D(sx2 + (nx * innerHalf), sy2 + (ny * innerHalf)),
+        SRL::Math::Types::Vector2D(sx2 - (nx * innerHalf), sy2 - (ny * innerHalf)),
+        SRL::Math::Types::Vector2D(sx1 - (nx * innerHalf), sy1 - (ny * innerHalf))};
     drawHardwarePolygonDoubleSided(innerRect, true, color[fillColor], Fxp::Convert(sort));
   }
 
   return true;
 }
 
+/** @brief Uploads one dirty panel region to the panel layer. */
 static void uploadPanelBitmapRegion(const Canvas::Pixel *src, const SDL_Rect &dirtyRect, int dstX)
 {
   if (panelLayerVram == nullptr || src == nullptr)
@@ -313,6 +338,8 @@ static void uploadPanelBitmapRegion(const Canvas::Pixel *src, const SDL_Rect &di
 
   const uint8_t *srcRow = src + srcX + (srcY * PANEL_WIDTH);
   uint8_t *dstRow = (uint8_t *)panelLayerVram + dstStartX + (srcY * PANEL_LAYER_WIDTH);
+  const uint32_t copyBytes = (uint32_t)copyW * (uint32_t)copyH;
+  const uint32_t uploadStartUs = SDL_GetProfileMicros();
 
   for (int row = 0; row < copyH; row++)
   {
@@ -321,14 +348,28 @@ static void uploadPanelBitmapRegion(const Canvas::Pixel *src, const SDL_Rect &di
     dstRow += PANEL_LAYER_WIDTH;
   }
   slDMAWait();
+
+  gScreenVdpPerfStats.panelUploadUs += SDL_GetProfileMicros() - uploadStartUs;
+  gScreenVdpPerfStats.panelUploadBytes += copyBytes;
 }
 
+/** @brief Uploads one dirty playfield region to the playfield layer. */
 static void uploadPlayfieldBitmapRegion(const Canvas::Pixel *src, const SDL_Rect &dirtyRect)
 {
+
   if (panelLayerVram == nullptr || src == nullptr)
   {
     return;
   }
+
+  // The slave draws the bonus stars into buf; drop any copy of it in this CPU's
+  // cache so the copy below reads RAM.
+  purgeCpuCache();
+
+#if NOIZ2SA_PERF_MODE
+  // Force VRAM clear for playfield region before every upload in perf mode
+  SRL::VDP2::VRAM::Blank(panelLayerVram, panelLayerVramSize);
+#endif
 
   int srcX = dirtyRect.x;
   int srcY = dirtyRect.y;
@@ -387,16 +428,34 @@ static void uploadPlayfieldBitmapRegion(const Canvas::Pixel *src, const SDL_Rect
 
   const uint8_t *srcRow = src + srcX + (srcY * LAYER_WIDTH);
   uint8_t *dstRow = (uint8_t *)panelLayerVram + dstStartX + (srcY * PANEL_LAYER_WIDTH);
+  const uint32_t copyBytes = (uint32_t)copyW * (uint32_t)copyH;
+  const uint32_t uploadStartUs = SDL_GetProfileMicros();
+  const bool srcInHwram = ((((uintptr_t)srcRow) & 0xFF000000u) == 0x06000000u);
 
   for (int row = 0; row < copyH; row++)
   {
-    slDMACopy((void *)srcRow, dstRow, copyW);
+    if (srcInHwram)
+    {
+      // SH-2 DMAC path is unstable with HWRAM source on real hardware; use CPU copy.
+      memcpy(dstRow, srcRow, (size_t)copyW);
+    }
+    else
+    {
+      slDMACopy((void *)srcRow, dstRow, copyW);
+    }
     srcRow += LAYER_WIDTH;
     dstRow += PANEL_LAYER_WIDTH;
   }
-  slDMAWait();
+  if (!srcInHwram)
+  {
+    slDMAWait();
+  }
+
+  gScreenVdpPerfStats.playfieldUploadUs += SDL_GetProfileMicros() - uploadStartUs;
+  gScreenVdpPerfStats.playfieldUploadBytes += copyBytes;
 }
 
+/** @brief Refreshes the panel layers if they are marked dirty. */
 static bool refreshPanelLayer()
 {
   if (panelLayerVram == nullptr)
@@ -409,45 +468,75 @@ static bool refreshPanelLayer()
     return false;
   }
 
+  // Iter G: Skip playfield upload every other frame to halve DMA cost (~8ms → ~4ms avg).
+  // Bullet/foe pixel positions are 1 frame stale on skipped frames. VDP1 hw-lines
+  // still update every frame. Acceptable at 25 FPS (1 frame = 40ms lag for box positions).
+  static uint8_t sPlayfieldUploadSkip = 0u;
+  const bool skipPlayfield = ((sPlayfieldUploadSkip & 1u) != 0u);
+  sPlayfieldUploadSkip++;
+
   bool uploaded = false;
 
   if (layer->dirty)
   {
-    SDL_Rect dirtyRect;
-    dirtyRect.x = layer->dirtyX1;
-    dirtyRect.y = layer->dirtyY1;
-    dirtyRect.w = layer->dirtyX2 - layer->dirtyX1;
-    dirtyRect.h = layer->dirtyY2 - layer->dirtyY1;
-    uploadPlayfieldBitmapRegion(buf, dirtyRect);
+    if (!skipPlayfield)
+    {
+      SDL_Rect dirtyRect;
+      dirtyRect.x = layer->dirtyX1;
+      dirtyRect.y = layer->dirtyY1;
+      dirtyRect.w = layer->dirtyX2 - layer->dirtyX1;
+      dirtyRect.h = layer->dirtyY2 - layer->dirtyY1;
+      uploadPlayfieldBitmapRegion(buf, dirtyRect);
+      uploaded = true;
+    }
     SDL_ClearDirtyRect(layer);
-    uploaded = true;
   }
 
   if (lpanel->dirty)
   {
-    SDL_Rect dirtyRect;
-    dirtyRect.x = lpanel->dirtyX1;
-    dirtyRect.y = lpanel->dirtyY1;
-    dirtyRect.w = lpanel->dirtyX2 - lpanel->dirtyX1;
-    dirtyRect.h = lpanel->dirtyY2 - lpanel->dirtyY1;
-    uploadPanelBitmapRegion(lpbuf, dirtyRect, 0);
-    SDL_ClearDirtyRect(lpanel);
-    uploaded = true;
+    // Iter K: Interleave panel upload with playfield — upload on odd frames (when PF is skipped).
+    // Score display lags by at most 1 frame — imperceptible.
+    if (skipPlayfield)
+    {
+      SDL_Rect dirtyRect;
+      dirtyRect.x = lpanel->dirtyX1;
+      dirtyRect.y = lpanel->dirtyY1;
+      dirtyRect.w = lpanel->dirtyX2 - lpanel->dirtyX1;
+      dirtyRect.h = lpanel->dirtyY2 - lpanel->dirtyY1;
+      uploadPanelBitmapRegion(lpbuf, dirtyRect, 0);
+      uploaded = true;
+      SDL_ClearDirtyRect(lpanel);
+    }
   }
 
   if (rpanel->dirty)
   {
-    SDL_Rect dirtyRect;
-    dirtyRect.x = rpanel->dirtyX1;
-    dirtyRect.y = rpanel->dirtyY1;
-    dirtyRect.w = rpanel->dirtyX2 - rpanel->dirtyX1;
-    dirtyRect.h = rpanel->dirtyY2 - rpanel->dirtyY1;
-    uploadPanelBitmapRegion(rpbuf, dirtyRect, PANEL_LAYER_RIGHT_X);
-    SDL_ClearDirtyRect(rpanel);
-    uploaded = true;
+    // Iter K: Same interleaving for right panel.
+    if (skipPlayfield)
+    {
+      SDL_Rect dirtyRect;
+      dirtyRect.x = rpanel->dirtyX1;
+      dirtyRect.y = rpanel->dirtyY1;
+      dirtyRect.w = rpanel->dirtyX2 - rpanel->dirtyX1;
+      dirtyRect.h = rpanel->dirtyY2 - rpanel->dirtyY1;
+      uploadPanelBitmapRegion(rpbuf, dirtyRect, PANEL_LAYER_RIGHT_X);
+      uploaded = true;
+      SDL_ClearDirtyRect(rpanel);
+    }
   }
 
   return uploaded;
+}
+
+/** @brief Initialises the panel layer for the selected palette bank. */
+/** Panel buffers get 15 spare bytes so they can start on a 16-byte boundary. */
+static constexpr std::size_t kPanelAllocSize = PANEL_WIDTH * PANEL_HEIGHT + 15;
+
+/** @brief Rounds a panel buffer up to 16 bytes: the row DMA in uploadPanelBitmapRegion()
+ *  is faster from aligned rows (4.5 vs 5.3 ms per panel on hardware). Never freed. */
+static Canvas::Pixel *alignPanelBuffer(Canvas::Pixel *raw)
+{
+  return raw ? reinterpret_cast<Canvas::Pixel *>((reinterpret_cast<uintptr_t>(raw) + 15u) & ~uintptr_t(15u)) : nullptr;
 }
 
 static void initPanelLayer(const int16_t paletteBank)
@@ -478,10 +567,9 @@ static void initPanelLayer(const int16_t paletteBank)
   SRL::VDP2::NBG1::ScrollEnable();
 }
 
-// SDL_Joystick *stick = nullptr;
-// SDL_GameController *gamepad = nullptr;
 Digital *gamepad = nullptr;
 
+/** @brief Loads title sprites into VDP1 textures and cached software sprites. */
 static void loadSprites()
 {
   SRL::Logger::LogDebug("[SPRITE] Beginning sprite loading sequence");
@@ -489,16 +577,14 @@ static void loadSprites()
   int i;
   char name[256];
   SRL::Bitmap::TGA *tga = nullptr;
-  // SRL_Surface *img = nullptr;
-
-  // FIX ME !
-  // color[0].Red = 100 >> 3; color[0].Green = 0; color[0].Blue = 0;
-  // SDL_SetColors(video, color, 0, 1);
 
   // Navigate to IMAGES directory on CD first
-  SRL::Logger::LogDebug("[SPRITE] Changing to IMAGES directory on CD");
+  SRL::Logger::LogInfo("[SPRITE_TRACE] ChangeDir root begin");
   SRL::Cd::ChangeDir((char *)nullptr);
+  SRL::Logger::LogInfo("[SPRITE_TRACE] ChangeDir root end");
+  SRL::Logger::LogInfo("[SPRITE_TRACE] ChangeDir IMAGES begin");
   SRL::Cd::ChangeDir("IMAGES");
+  SRL::Logger::LogInfo("[SPRITE_TRACE] ChangeDir IMAGES end");
   SRL::Logger::LogDebug("[SPRITE] Successfully navigated to IMAGES directory");
 
   for (i = 0; i < SPRITE_NUM; i++)
@@ -513,7 +599,9 @@ static void loadSprites()
     strcpy(name, spriteFile[i]);
 
     // Load TGA file using SRL bitmap loader
-    tga = new SRL::Bitmap::TGA(name);
+    SRL::Logger::LogInfo("[SPRITE_TRACE] TGA load begin sprite=%d file=%s", i, name);
+    tga = createBitmapTga(name);
+    SRL::Logger::LogInfo("[SPRITE_TRACE] TGA load end sprite=%d tga=%p", i, (void*)tga);
 
     if (tga == nullptr || tga->GetData() == nullptr)
     {
@@ -523,7 +611,6 @@ static void loadSprites()
 
     // Get bitmap info to check if loaded successfully
     SRL::Bitmap::BitmapInfo info = tga->GetInfo();
-    //SRL::Logger::LogTrace("[SPRITE] TGA info: %dx%d pixels", info.Width, info.Height);
 
     if (info.Width == 0 || tga->GetData() == nullptr)
     {
@@ -534,7 +621,9 @@ static void loadSprites()
     int32_t textureIndex = -1;
 
     // Always convert title TGAs to RGB555 so each image keeps its own palette colors.
+    SRL::Logger::LogInfo("[SPRITE_TRACE] texture upload begin sprite=%d w=%d h=%d", i, info.Width, info.Height);
     textureIndex = loadSpriteTextureRGB555(info, (const uint8_t *)tga->GetData());
+    SRL::Logger::LogInfo("[SPRITE_TRACE] texture upload end sprite=%d idx=%d", i, textureIndex);
 
     if (textureIndex < 0)
     {
@@ -542,10 +631,6 @@ static void loadSprites()
       SRL::Logger::LogFatal("Texture count =%d", SRL::VDP1::GetTextureCount());
       SRL::Logger::LogFatal("Available memory =%u", SRL::VDP1::GetAvailableMemory());
       SRL::System::Exit(1);
-    }
-    else
-    {
-      //SRL::Logger::LogTrace("[SPRITE] TGA loaded into VDP1 with texture index: %d", textureIndex);
     }
 
     // Cache a GP32-compatible 20x20 software sprite before releasing TGA data.
@@ -567,24 +652,11 @@ static void loadSprites()
       memset(titleSprite[i], 0, sizeof(titleSprite[i]));
     }
 
-    //SRL::Logger::LogTrace("[SPRITE] TGA object created for: %s", spriteFile[i]);
-
     sprite[i] = SRL_Surface(textureIndex, info.Width, info.Height);
     SRL::Logger::LogTrace("[SPRITE] SDL surface created for sprite %d", i);
 
-    delete tga;
+    destroyBitmapTga(tga);
 
-    // SDL_ConvertSurface(img,
-    // 		   video->format,
-    // 		   SDL_HWSURFACE | SDL_SRCCOLORKEY);
-
-    // if ( sprite[i] == nullptr ) {
-    //   SRL::Logger::LogFatal("Failed to convert sprite to video format: %s", spriteFile[i]);
-    //   SRL::System::Exit(1);
-    // }
-
-    SRL::Logger::LogTrace("[SPRITE] Sprite %d converted to video format (colorkey=0)", i);
-    // SDL_SetColorKey(sprite[i], SDL_SRCCOLORKEY | SDL_RLEACCEL, 0);
     SRL::Logger::LogDebug("[SPRITE] Sprite %d loaded successfully", i);
   }
 
@@ -644,54 +716,25 @@ void drawSprite(const uint8_t n, const int16_t x, const int16_t y)
     const int32_t previousEndCode = SRL::Scene2D::GetEffect(SRL::Scene2D::SpriteEffect::EnableECD);
     SRL::Scene2D::SetEffect(SRL::Scene2D::SpriteEffect::EnableECD, 0);
 
-  SRL::Scene2D::DrawSprite(
+  if (!SRL::Scene2D::DrawSprite(
       (uint16_t)sprite[n].textureIndex,
       pos,
       Angle::Zero(),
       Vector2D(0.5, 0.5),
-      SRL::Scene2D::ZoomPoint::UpperLeft);
+      SRL::Scene2D::ZoomPoint::UpperLeft))
+  {
+    gScreenVdpPerfStats.vdp1SubmitFailures++;
+  }
 
     SRL::Scene2D::SetEffect(SRL::Scene2D::SpriteEffect::EnableECD, previousEndCode == 1 ? 1 : 0);
 }
 
-static void makeSmokeBuf()
-{
-  int x, y, mx, my;
-
-  if (smokeBuf != nullptr)
-  {
-    free(smokeBuf);
-    smokeBuf = nullptr;
-  }
-
-  smokeBuf = (Canvas::Pixel **)malloc(sizeof(Canvas::Pixel *) * pitch * LAYER_HEIGHT);
-  if (smokeBuf == nullptr)
-  {
-    SRL::Logger::LogWarning("Couldn't allocate smokeBuf lookup table. Using fallback smoke mode.");
-    return;
-  }
-
-  smokeFallback = 0;
-  for (y = 0; y < LAYER_HEIGHT; y++)
-  {
-    for (x = 0; x < LAYER_WIDTH; x++)
-    {
-      mx = x + sctbl[(x * 8) & (DIV - 1)] / 128;
-      my = y + sctbl[(y * 8) & (DIV - 1)] / 128;
-      if (mx < 0 || mx >= LAYER_WIDTH || my < 0 || my >= LAYER_HEIGHT)
-      {
-        smokeBuf[x + y * pitch] = &smokeFallback;
-      }
-      else
-      {
-        smokeBuf[x + y * pitch] = &(pbuf[mx + my * pitch]);
-      }
-    }
-  }
-}
-
+/** @brief Initialises SDL-backed screen resources and sprite assets. */
 void initSDL()
 {
+  // Initialize SDL timing wrappers so SDL_GetTicks()/profiling APIs advance in-game.
+  SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK);
+
   videoSurface = SRL_Surface(-1, SCREEN_WIDTH, SCREEN_HEIGHT);
   layerSurface = SRL_Surface(-1, LAYER_WIDTH, LAYER_HEIGHT);
   lpanelSurface = SRL_Surface(-1, PANEL_WIDTH, PANEL_HEIGHT);
@@ -702,21 +745,28 @@ void initSDL()
   lpanel = &lpanelSurface;
   rpanel = &rpanelSurface;
 
-  // Allocate frame buffers from LWRAM (1MB at 0x00200000), preserving main RAM heap for BLB parsers
+  // Allocate frame buffers: l1buf/l2buf from LWRAM; buf from static HWRAM BSS array.
+  // gBufStorage[] lives in BSS before __heap_start so memset cannot corrupt TLSF metadata.
   const size_t lwrFreeBefore = SRL::Memory::LowWorkRam::GetFreeSpace();
-  SRL::Logger::LogInfo("[SCREEN] LWRAM free before frame buffers: %lu", (unsigned long)lwrFreeBefore);
+  const size_t hwrFreeBefore = SRL::Memory::HighWorkRam::GetFreeSpace();
+  SRL::Logger::LogInfo("[SCREEN] LWRAM free before frame buffers: %lu  HWRAM free: %lu",
+                       (unsigned long)lwrFreeBefore, (unsigned long)hwrFreeBefore);
 
-  pbuf  = (Canvas::Pixel *)SRL::Memory::LowWorkRam::Malloc(lyrSize);
-  l1buf = (Canvas::Pixel *)SRL::Memory::LowWorkRam::Malloc(lyrSize);
-  l2buf = (Canvas::Pixel *)SRL::Memory::LowWorkRam::Malloc(lyrSize);
-  buf   = (Canvas::Pixel *)SRL::Memory::LowWorkRam::Malloc(lyrSize);
-  lpbuf = (Canvas::Pixel *)SRL::Memory::LowWorkRam::Malloc(PANEL_WIDTH * PANEL_HEIGHT);
-  rpbuf = (Canvas::Pixel *)SRL::Memory::LowWorkRam::Malloc(PANEL_WIDTH * PANEL_HEIGHT);
-  if (!pbuf || !l1buf || !l2buf || !buf || !lpbuf || !rpbuf)
+#if NOIZ2SA_ENABLE_SMOKE
+  // The slave reads and writes the whole trail layer every frame (see fadeTrailIntoBuf).
+  l1buf = allocateHighWorkRamItems<Canvas::Pixel>(lyrSize);
+  if (!l1buf) l1buf = allocateLowWorkRamItems<Canvas::Pixel>(lyrSize);
+#else
+  l1buf = allocateLowWorkRamItems<Canvas::Pixel>(lyrSize); // unused without smoke
+#endif
+  l2buf = allocateLowWorkRamItems<Canvas::Pixel>(lyrSize);
+  buf   = gBufStorage;   // static HWRAM BSS array — never touches TLSF pool
+  lpbuf = alignPanelBuffer(allocateLowWorkRamItems<Canvas::Pixel>(kPanelAllocSize));
+  rpbuf = alignPanelBuffer(allocateLowWorkRamItems<Canvas::Pixel>(kPanelAllocSize));
+  if (!l1buf || !l2buf || !buf || !lpbuf || !rpbuf)
   {
     SRL::Logger::LogWarning(
-        "[SCREEN] LWRAM alloc fallback: p=%p l1=%p l2=%p b=%p lp=%p rp=%p freeAfter=%lu",
-        pbuf,
+        "[SCREEN] LWRAM alloc fallback: l1=%p l2=%p b=%p lp=%p rp=%p freeAfter=%lu",
         l1buf,
         l2buf,
         buf,
@@ -724,21 +774,27 @@ void initSDL()
         rpbuf,
         (unsigned long)SRL::Memory::LowWorkRam::GetFreeSpace());
 
-    if (!pbuf)  pbuf  = (Canvas::Pixel *)SRL::Memory::HighWorkRam::Malloc(lyrSize);
-    if (!l1buf) l1buf = (Canvas::Pixel *)SRL::Memory::HighWorkRam::Malloc(lyrSize);
-    if (!l2buf) l2buf = (Canvas::Pixel *)SRL::Memory::HighWorkRam::Malloc(lyrSize);
-    if (!buf)   buf   = (Canvas::Pixel *)SRL::Memory::HighWorkRam::Malloc(lyrSize);
-    if (!lpbuf) lpbuf = (Canvas::Pixel *)SRL::Memory::HighWorkRam::Malloc(PANEL_WIDTH * PANEL_HEIGHT);
-    if (!rpbuf) rpbuf = (Canvas::Pixel *)SRL::Memory::HighWorkRam::Malloc(PANEL_WIDTH * PANEL_HEIGHT);
+    if (!l1buf) l1buf = allocateHighWorkRamItems<Canvas::Pixel>(lyrSize);
+    if (!l2buf) l2buf = allocateHighWorkRamItems<Canvas::Pixel>(lyrSize);
+    // buf always set to gBufStorage — no fallback needed
+    if (!lpbuf) lpbuf = alignPanelBuffer(allocateHighWorkRamItems<Canvas::Pixel>(kPanelAllocSize));
+    if (!rpbuf) rpbuf = alignPanelBuffer(allocateHighWorkRamItems<Canvas::Pixel>(kPanelAllocSize));
   }
 
-  if (!pbuf || !l1buf || !l2buf || !buf || !lpbuf || !rpbuf)
+  if (!l1buf || !l2buf || !buf || !lpbuf || !rpbuf)
   {
     SRL::Logger::LogFatal("[SCREEN] Failed to allocate frame buffers (LWRAM+HWRAM)");
     SRL::System::Exit(1);
   }
 
-  memset(pbuf,  0, lyrSize);
+  {
+    const bool bufHwram = ((uintptr_t)buf & 0xFF000000u) == 0x06000000u;
+    SRL::Logger::LogInfo("[SCREEN] buf=%p %s  HWRAM free after: %lu",
+                         buf,
+                         bufHwram ? "HWRAM-32bit" : "LWRAM-fallback",
+                         (unsigned long)SRL::Memory::HighWorkRam::GetFreeSpace());
+  }
+
   memset(l1buf, 0, lyrSize);
   memset(l2buf, 0, lyrSize);
   memset(buf,   0, lyrSize);
@@ -777,42 +833,45 @@ void initSDL()
 
   const int32_t mainPaletteBank = Palette::initPalette();
   SDL_SetBlitPaletteBank((int16_t)mainPaletteBank);
+  SRL::Logger::LogInfo("[INIT_TRACE] initSDL: palette done");
 
   // The software gameplay layer and title sprites are drawn through VDP1.
   // Raise the default RGB sprite bank above NBG0 so center-layer UI is not hidden by the background.
   SRL::VDP2::SpriteLayer::SetPriority(SRL::VDP2::Priority::Layer7);
+  SRL::Logger::LogInfo("[INIT_TRACE] initSDL: SpriteLayer priority set");
 
   initPanelLayer((int16_t)mainPaletteBank);
-  makeSmokeBuf();
+  SRL::Logger::LogInfo("[INIT_TRACE] initSDL: initPanelLayer done");
   clearLPanel();
+  SRL::Logger::LogInfo("[INIT_TRACE] initSDL: clearLPanel done");
   clearRPanel();
+  SRL::Logger::LogInfo("[INIT_TRACE] initSDL: clearRPanel done");
   refreshPanelLayer();
+  SRL::Logger::LogInfo("[INIT_TRACE] initSDL: panels/smoke done");
 
+#if HW_DEBUG || NOIZ2SA_EMBED_BULLETML
+  // NOIZ2SA_EMBED_BULLETML also covers title-sprite loading here, despite
+  // its name: both are CD-backed reads that can't work on this rig's
+  // disc-less test setup, so "no real CD" is what actually gates this.
+  SRL::Logger::LogInfo("[HW_DEBUG] Skipping CD-backed sprite loading");
+#else
   loadSprites();
+#endif
 }
 
-void blendScreen()
-{
-  SDL_CopyBytes(buf, l2buf, lyrSize);
-
-  for (int i = lyrSize - 1; i >= 0; i--)
-  {
-    if (l1buf[i] == 0)
-    {
-      continue;
-    }
-
-    buf[i] = (buf[i] == 0) ? l1buf[i] : colorAlp[l1buf[i]][buf[i]];
-  }
-
-  SDL_SetSurfaceDirty(layer);
-}
-
+/** @brief Marks the entire playfield as dirty. */
 void markPlayfieldDirty()
 {
   SDL_SetSurfaceDirty(layer);
 }
 
+/** @brief Marks a playfield rectangle as dirty. */
+void markPlayfieldDirtyRect(int x, int y, int width, int height)
+{
+  SDL_MarkDirtyRect(layer, x, y, width, height);
+}
+
+/** @brief Presents the current frame to the display. */
 void flipScreen()
 {
   static uint32_t flipCounter = 0;
@@ -820,6 +879,8 @@ void flipScreen()
   const uint32_t panelStartUs = SDL_GetProfileMicros();
   const bool panelUploaded = refreshPanelLayer();
   const uint32_t timePanelUs = SDL_GetProfileMicros() - panelStartUs;
+  (void)panelUploaded;
+  (void)timePanelUs;
 
   uint32_t timeLayerUs = 0;
   if (layer->dirty)
@@ -828,6 +889,7 @@ void flipScreen()
     SDL_BlitSurface(layer, nullptr, video, &layerRect);
     timeLayerUs = SDL_GetProfileMicros() - blitStartUs;
   }
+  (void)timeLayerUs;
 
   uint32_t timeHwLineUs = 0;
   if (pendingLineCommandCount > 0)
@@ -836,73 +898,191 @@ void flipScreen()
     flushHardwareLineCommands();
     timeHwLineUs = SDL_GetProfileMicros() - hwLineStartUs;
   }
+
+  const uint32_t flipPresentStartUs = SDL_GetProfileMicros();
   
   SDL_Flip(video);
 
-  flipCounter++;
-  if ((flipCounter % 60u) == 0u)
-  {
-    uint32_t calls = 0;
-    uint32_t uploads = 0;
-    uint32_t uploadPixels = 0;
-    uint32_t uploadUs = 0;
-    uint32_t drawUs = 0;
-    SDL_GetBlitStats(&calls, &uploads, &uploadPixels, &uploadUs, &drawUs);
-    if (calls == 0)
-    {
-      SRL::Logger::LogWarning(
-          "[BLIT_US] frame=%lu layer=%lu lines=%lu panel_dma=%lu | calls=%lu uploads=%lu up=%lu draw=%lu",
-          (unsigned long)flipCounter,
-          (unsigned long)timeLayerUs,
-          (unsigned long)timeHwLineUs,
-          (unsigned long)(panelUploaded ? timePanelUs : 0),
-          (unsigned long)calls,
-          (unsigned long)uploads,
-          (unsigned long)uploadUs,
-          (unsigned long)drawUs);
-    }
-    else
-    {
-      SRL::Logger::LogDebug(
-          "[BLIT_US] frame=%lu layer=%lu lines=%lu panel_dma=%lu | calls=%lu uploads=%lu up=%lu draw=%lu",
-          (unsigned long)flipCounter,
-          (unsigned long)timeLayerUs,
-          (unsigned long)timeHwLineUs,
-          (unsigned long)(panelUploaded ? timePanelUs : 0),
-          (unsigned long)calls,
-          (unsigned long)uploads,
-          (unsigned long)uploadUs,
-          (unsigned long)drawUs);
-    }
-    SDL_ResetBlitStats();
-  }
+  gScreenVdpPerfStats.flipPresentUs += SDL_GetProfileMicros() - flipPresentStartUs;
+  gScreenVdpPerfStats.hwLineUs += timeHwLineUs;
 
+  flipCounter++;
+  // buf is cleared (or faded) for the next frame by the slave: see startPlayfieldPrep().
 }
 
+/** @brief Fades the trail layer (l1buf) one colorDfs step and copies it into buf: the
+ *  light version of the original smokeScreen()/blendScreen() afterimage, without the
+ *  smoke drift or the colorAlp blend. A word at a time; most of the layer is 0, which
+ *  colorDfs keeps at 0. */
+static void fadeTrailIntoBuf()
+{
+  uint32_t *trail = reinterpret_cast<uint32_t *>(l1buf);
+  uint32_t *dst = reinterpret_cast<uint32_t *>(buf);
+  for (int i = 0; i < lyrSize / 4; i++)
+  {
+    const uint32_t w = trail[i];
+    if (w == 0u)
+    {
+      dst[i] = 0u;
+      continue;
+    }
+    const uint32_t f = ((uint32_t)colorDfs[w >> 24] << 24) | ((uint32_t)colorDfs[(w >> 16) & 0xffu] << 16) |
+                       ((uint32_t)colorDfs[(w >> 8) & 0xffu] << 8) | (uint32_t)colorDfs[w & 0xffu];
+    trail[i] = f;
+    dst[i] = f;
+  }
+}
+
+/** @brief Gives buf its start-of-frame contents: the faded trails, or nothing. */
+static void preparePlayfield()
+{
+#if NOIZ2SA_ENABLE_SMOKE
+  fadeTrailIntoBuf();
+#else
+  memset(buf, 0, lyrSize);
+#endif
+}
+
+static void (*sPlayfieldJobPrepare)() = nullptr; ///< master, before each dispatch (slave idle)
+static void (*sPlayfieldJobRun)() = nullptr;     ///< slave, after preparePlayfield()
+
+void setPlayfieldSlaveJob(void (*prepareOnMaster)(), void (*runOnSlave)())
+{
+  sPlayfieldJobPrepare = prepareOnMaster;
+  sPlayfieldJobRun = runOnSlave;
+}
+
+class PlayfieldPrepTask : public SlaveTask
+{
+protected:
+  void Do() override
+  {
+    // SRL purges the slave cache only in DEBUG builds; the master rewrote l1buf and the
+    // star boxes since the last run, so drop any stale cached copy first.
+    purgeCpuCache();
+    preparePlayfield();
+    if (sPlayfieldJobRun != nullptr)
+    {
+      sPlayfieldJobRun();
+    }
+  }
+};
+
+static PlayfieldPrepTask sPlayfieldPrepTask;
+static bool sPlayfieldPrepPending = false;
+
+void startPlayfieldPrep()
+{
+  if (sPlayfieldPrepPending || buf == nullptr || l1buf == nullptr)
+  {
+    return;
+  }
+  if (sPlayfieldJobPrepare != nullptr)
+  {
+    sPlayfieldJobPrepare();
+  }
+  SRL::Slave::ExecuteOnSlave(sPlayfieldPrepTask);
+  sPlayfieldPrepPending = true;
+}
+
+void waitPlayfieldPrep()
+{
+  if (!sPlayfieldPrepPending)
+  {
+    preparePlayfield(); // first frame, or no slave run since the last draw
+    return;
+  }
+  sPlayfieldPrepPending = false;
+  // Bounded so a slave that never answers costs a frame without trails, not a hang.
+  for (uint32_t spin = 0; !sPlayfieldPrepTask.IsDone(); spin++)
+  {
+    if (spin > 4000000u)
+    {
+      memset(buf, 0, lyrSize);
+      break;
+    }
+  }
+  // The slave wrote buf and l1buf: drop this CPU's cached copies.
+  purgeCpuCache();
+}
+
+void saveTrailLayer()
+{
+#if NOIZ2SA_ENABLE_SMOKE
+  memcpy(l1buf, buf, lyrSize);
+#endif
+}
+
+/** @brief Copies the latest screen VDP performance statistics. */
+void consumeScreenVdpPerfStats(ScreenVdpPerfStats *outStats)
+{
+  if (outStats == nullptr)
+  {
+    gScreenVdpPerfStats = ScreenVdpPerfStats{};
+    SDL_ResetBlitStats();
+    return;
+  }
+
+  *outStats = gScreenVdpPerfStats;
+  gScreenVdpPerfStats = ScreenVdpPerfStats{};
+
+  SDL_GetBlitStats(nullptr, nullptr, nullptr, &outStats->vdp1BlitUploadUs, &outStats->vdp1BlitDrawUs);
+  SDL_ResetBlitStats();
+}
+
+/** @brief Clears the main playfield buffer. */
 void clearScreen()
 {
   memset(buf, 0, LAYER_WIDTH * LAYER_HEIGHT);
   SDL_SetSurfaceDirty(layer);
 }
 
+/** @brief Clears the left panel buffer. */
 void clearLPanel()
 {
   memset(lpbuf, 0, PANEL_WIDTH * PANEL_HEIGHT);
   SDL_SetSurfaceDirty(lpanel);
 }
 
+/** @brief Clears the right panel buffer. */
 void clearRPanel()
 {
   memset(rpbuf, 0, PANEL_WIDTH * PANEL_HEIGHT);
   SDL_SetSurfaceDirty(rpanel);
 }
 
+/** @brief Draws the smoke transition effect. */
 void smokeScreen()
 {
   // The previous CPU decay pass was immediately cleared before drawing each frame.
   // Keep smoke disabled here and rely on hardware compositing plus palette fades instead.
 }
 
+/** @brief Fills count pixels. Box and line spans are mostly 2-8 pixels, where
+ *  newlib memset's per-call setup cost more than the fill (profiled 2026-10-30:
+ *  ~16% of a heavy frame, mostly from the 4x4 bonus boxes). */
+static inline void fillSpan(Canvas::Pixel *dst, Canvas::Pixel color, int count)
+{
+  if (count > 8)
+  {
+    memset(dst, color, count);
+    return;
+  }
+  switch (count)
+  {
+  case 8: dst[7] = color; [[fallthrough]];
+  case 7: dst[6] = color; [[fallthrough]];
+  case 6: dst[5] = color; [[fallthrough]];
+  case 5: dst[4] = color; [[fallthrough]];
+  case 4: dst[3] = color; [[fallthrough]];
+  case 3: dst[2] = color; [[fallthrough]];
+  case 2: dst[1] = color; [[fallthrough]];
+  case 1: dst[0] = color; [[fallthrough]];
+  default: break;
+  }
+}
+
+/** @brief Draws a line into the supplied pixel buffer. */
 void drawLine(int x1, int y1, int x2, int y2, Canvas::Pixel color, int width, Canvas::Pixel *buf)
 {
   int lx, ly, ax, ay, x, y, ptr, i, j;
@@ -975,12 +1155,15 @@ void drawLine(int x1, int y1, int x2, int y2, Canvas::Pixel color, int width, Ca
   lx = abs(x2 - x1);
   ly = abs(y2 - y1);
 
-  // Fast Saturn path: bullet wake lines are safe to emit in active gameplay only.
-  if (buf == l1buf && status == IN_GAME)
+
+  // Iter E: drawBulletsWake now passes ::buf instead of l1buf, so match both.
+  // Iter F: also allow hardware lines in GAMEOVER state (wake drawing is equally expensive).
+  if ((buf == l1buf || buf == ::buf) && (status == IN_GAME || status == GAMEOVER))
   {
     if (width == 1)
     {
       queueHardwareLineCommand(x1, y1, x2, y2, color);
+      return;
     }
     else
     {
@@ -995,8 +1178,8 @@ void drawLine(int x1, int y1, int x2, int y2, Canvas::Pixel color, int width, Ca
           layerRect.x,
           layerRect.y,
           500);
+      return;
     }
-    return;
   }
 
   if (lx < ly)
@@ -1035,217 +1218,59 @@ void drawLine(int x1, int y1, int x2, int y2, Canvas::Pixel color, int width, Ca
   }
 }
 
-void drawThickLine(int x1, int y1, int x2, int y2,
-                   Canvas::Pixel color1, Canvas::Pixel color2, int width)
+/** @brief Draws a box (border color2, inside color1) centred on x,y into a
+ *  bufWidth x bufHeight buffer, clipped to it.
+ *  @return false when the box was clipped away. */
+static bool drawClippedBox(int x, int y, int width, int height,
+                           Canvas::Pixel color1, Canvas::Pixel color2, Canvas::Pixel *buf,
+                           int bufWidth, int bufHeight)
 {
-  int lx, ly, ax, ay, x, y, ptr, i, j;
-  int xMax, yMax;
-  int width1, width2;
+  int i;
+  int ptr;
 
-  lx = abs(x2 - x1);
-  ly = abs(y2 - y1);
-  if (lx < ly)
-  {
-    x1 -= width >> 1;
-    x2 -= width >> 1;
-  }
-  else
-  {
-    y1 -= width >> 1;
-    y2 -= width >> 1;
-  }
-  xMax = LAYER_WIDTH - width;
-  yMax = LAYER_HEIGHT - width;
+  x -= width >> 1;
+  y -= height >> 1;
+  if (x < 0) { width += x; x = 0; }
+  if (x + width >= bufWidth) { width = bufWidth - x; }
+  if (width <= 1) return false;
+  if (y < 0) { height += y; y = 0; }
+  if (y + height > bufHeight) { height = bufHeight - y; }
+  if (height <= 1) return false;
 
-  if (x1 < 0)
+  ptr = x + y * bufWidth;
+  fillSpan(&(buf[ptr]), color2, width);
+  y++;
+  for (i = 0; i < height - 2; i++, y++)
   {
-    if (x2 < 0)
-      return;
-    y1 = (y1 - y2) * x2 / (x2 - x1) + y2;
-    x1 = 0;
+    ptr = x + y * bufWidth;
+    buf[ptr] = color2; ptr++;
+    fillSpan(&(buf[ptr]), color1, width - 2);
+    ptr += width - 2;
+    buf[ptr] = color2;
   }
-  else if (x2 < 0)
-  {
-    y2 = (y2 - y1) * x1 / (x1 - x2) + y1;
-    x2 = 0;
-  }
-  if (x1 > xMax)
-  {
-    if (x2 > xMax)
-      return;
-    y1 = (y1 - y2) * (x2 - xMax) / (x2 - x1) + y2;
-    x1 = xMax;
-  }
-  else if (x2 > xMax)
-  {
-    y2 = (y2 - y1) * (x1 - xMax) / (x1 - x2) + y1;
-    x2 = xMax;
-  }
-  if (y1 < 0)
-  {
-    if (y2 < 0)
-      return;
-    x1 = (x1 - x2) * y2 / (y2 - y1) + x2;
-    y1 = 0;
-  }
-  else if (y2 < 0)
-  {
-    x2 = (x2 - x1) * y1 / (y1 - y2) + x1;
-    y2 = 0;
-  }
-  if (y1 > yMax)
-  {
-    if (y2 > yMax)
-      return;
-    x1 = (x1 - x2) * (y2 - yMax) / (y2 - y1) + x2;
-    y1 = yMax;
-  }
-  else if (y2 > yMax)
-  {
-    x2 = (x2 - x1) * (y1 - yMax) / (y1 - y2) + x1;
-    y2 = yMax;
-  }
-
-  lx = abs(x2 - x1);
-  ly = abs(y2 - y1);
-  width1 = width - 2;
-
-  // Hardware path for gameplay thick lines keeps this effect off the software framebuffer.
-  if (status == IN_GAME)
-  {
-    if (drawHardwareThickLine(
-            x1,
-            y1,
-            x2,
-            y2,
-            width,
-            color1,
-            color2,
-            layerRect.x,
-            layerRect.y,
-            500))
-    {
-      return;
-    }
-  }
-
-  if (lx < ly)
-  {
-    if (ly == 0)
-      ly++;
-    ax = ((x2 - x1) << 8) / ly;
-    ay = ((y2 - y1) >> 8) | 1;
-    x = x1 << 8;
-    y = y1;
-    ptr = y * pitch + (x >> 8) + 1;
-    memset(&(buf[ptr]), color2, width1);
-    x += ax;
-    y += ay;
-    for (i = ly - 1; i > 1; i--, x += ax, y += ay)
-    {
-      ptr = y * pitch + (x >> 8);
-      buf[ptr] = color2;
-      ptr++;
-      memset(&(buf[ptr]), color1, width1);
-      ptr += width1;
-      buf[ptr] = color2;
-    }
-    ptr = y * pitch + (x >> 8) + 1;
-    memset(&(buf[ptr]), color2, width1);
-  }
-  else
-  {
-    if (lx == 0)
-      lx++;
-    ay = ((y2 - y1) << 8) / lx;
-    ax = ((x2 - x1) >> 8) | 1;
-    x = x1;
-    y = y1 << 8;
-    ptr = ((y >> 8) + 1) * pitch + x;
-    for (j = width1; j > 0; j--, ptr += pitch)
-    {
-      buf[ptr] = color2;
-    }
-    x += ax;
-    y += ay;
-    for (i = lx - 1; i > 1; i--, x += ax, y += ay)
-    {
-      ptr = (y >> 8) * pitch + x;
-      buf[ptr] = color2;
-      ptr += pitch;
-      for (j = width1; j > 0; j--, ptr += pitch)
-      {
-        buf[ptr] = color1;
-      }
-      buf[ptr] = color2;
-    }
-    ptr = ((y >> 8) + 1) * pitch + x;
-    for (j = width1; j > 0; j--, ptr += pitch)
-    {
-      buf[ptr] = color2;
-    }
-  }
+  ptr = x + y * bufWidth;
+  fillSpan(&(buf[ptr]), color2, width);
+  return true;
 }
 
+/** @brief Draws a box into the playfield buffer. */
 void drawBox(int x, int y, int width, int height,
              Canvas::Pixel color1, Canvas::Pixel color2, Canvas::Pixel *buf)
 {
-  int i;
-  int ptr;
-
-  x -= width >> 1;
-  y -= height >> 1;
-  if (x < 0) { width += x; x = 0; }
-  if (x + width >= LAYER_WIDTH) { width = LAYER_WIDTH - x; }
-  if (width <= 1) return;
-  if (y < 0) { height += y; y = 0; }
-  if (y + height > LAYER_HEIGHT) { height = LAYER_HEIGHT - y; }
-  if (height <= 1) return;
-
-  ptr = x + y * pitch;
-  memset(&(buf[ptr]), color2, width);
-  y++;
-  for (i = 0; i < height - 2; i++, y++)
+  if (drawClippedBox(x, y, width, height, color1, color2, buf, LAYER_WIDTH, LAYER_HEIGHT))
   {
-    ptr = x + y * pitch;
-    buf[ptr] = color2; ptr++;
-    memset(&(buf[ptr]), color1, width - 2);
-    ptr += width - 2;
-    buf[ptr] = color2;
+    SDL_SetSurfaceDirty(layer);
   }
-  ptr = x + y * pitch;
-  memset(&(buf[ptr]), color2, width);
-  SDL_SetSurfaceDirty(layer);
 }
 
+/** @brief Draws a box into a panel buffer (lpbuf or rpbuf). */
 void drawBoxPanel(int x, int y, int width, int height,
                   Canvas::Pixel color1, Canvas::Pixel color2, Canvas::Pixel *buf)
 {
-  int i;
-  int ptr;
-
-  x -= width >> 1;
-  y -= height >> 1;
-  if (x < 0) { width += x; x = 0; }
-  if (x + width >= PANEL_WIDTH) { width = PANEL_WIDTH - x; }
-  if (width <= 1) return;
-  if (y < 0) { height += y; y = 0; }
-  if (y + height > PANEL_HEIGHT) { height = PANEL_HEIGHT - y; }
-  if (height <= 1) return;
-
-  ptr = x + y * PANEL_WIDTH;
-  memset(&(buf[ptr]), color2, width);
-  y++;
-  for (i = 0; i < height - 2; i++, y++)
+  if (!drawClippedBox(x, y, width, height, color1, color2, buf, PANEL_WIDTH, PANEL_HEIGHT))
   {
-    ptr = x + y * PANEL_WIDTH;
-    buf[ptr] = color2; ptr++;
-    memset(&(buf[ptr]), color1, width - 2);
-    ptr += width - 2;
-    buf[ptr] = color2;
+    return;
   }
-  ptr = x + y * PANEL_WIDTH;
-  memset(&(buf[ptr]), color2, width);
   if (buf == lpbuf)
   {
     SDL_SetSurfaceDirty(lpanel);
@@ -1257,12 +1282,13 @@ void drawBoxPanel(int x, int y, int width, int height,
 }
 
 // Draw the numbers.
+/** @brief Draws an integer at the specified location. */
 int drawNum(int n, int x, int y, int s, int c1, int c2)
 {
   for (;;)
   {
     drawLetter(n % 10, x, y, s, 1, c1, c2, lpbuf);
-    // y += (s*1.8f) / (float)SCREEN_DIVISOR;
+    // y += (s*1.8f) / (Fxp)SCREEN_DIVISOR;
     y += s; // (s*480) >> 9;
     n /= 10;
     if (n <= 0)
@@ -1271,6 +1297,7 @@ int drawNum(int n, int x, int y, int s, int c1, int c2)
   return y;
 }
 
+/** @brief Draws an integer aligned to the right. */
 int drawNumRight(int n, int x, int y, int s, int c1, int c2)
 {
   int d, nd, drawn = 0;
@@ -1281,24 +1308,25 @@ int drawNumRight(int n, int x, int y, int s, int c1, int c2)
     {
       n -= d * nd;
       drawLetter(nd % 10, x, y, s, 3, c1, c2, rpbuf);
-      y += (s * 1.7f) / (float)SCREEN_DIVISOR;
+      y += ((Fxp::Convert(s) * 1.7f) / Fxp::Convert(SCREEN_DIVISOR)).As<int>();
       drawn = 1;
     }
   }
   if (!drawn)
   {
     drawLetter(0, x, y, s, 3, c1, c2, rpbuf);
-    y += (s * 1.7f) / (float)SCREEN_DIVISOR;
+    y += ((Fxp::Convert(s) * 1.7f) / Fxp::Convert(SCREEN_DIVISOR)).As<int>();
   }
   return y;
 }
 
+/** @brief Draws an integer centred on the target point. */
 int drawNumCenter(int n, int x, int y, int s, int c1, int c2)
 {
   for (;;)
   {
     drawLetterBuf(n % 10, x, y, s, 2, c1, c2, buf, 0);
-    x -= (s * 1.7f) / (float)SCREEN_DIVISOR;
+    x -= ((Fxp::Convert(s) * 1.7f) / Fxp::Convert(SCREEN_DIVISOR)).As<int>();
     n /= 10;
     if (n <= 0)
       break;
@@ -1306,8 +1334,12 @@ int drawNumCenter(int n, int x, int y, int s, int c1, int c2)
   return y;
 }
 
+/** @brief Returns the current pad state bitmask. */
 int getPadState()
 {
+#if HW_DEBUG
+  return 0;
+#else
   int pad = 0;
 
   if (gamepad && gamepad->IsConnected())
@@ -1323,15 +1355,20 @@ int getPadState()
   }
 
   return pad;
+#endif
 }
 
 int buttonReversed = 0;
 
+/** @brief Returns the current button state bitmask. */
 int getButtonState()
 {
+#if HW_DEBUG
+  return 0;
+#else
   int btn = 0;
   int fireBtn1 = 0, fireBtn2 = 0, slowBtn1 = 0, slowBtn2 = 0;
-  if (gamepad->IsConnected())
+  if (gamepad && gamepad->IsConnected())
   {
     fireBtn1 = gamepad->IsHeld(Digital::Button::A);
     fireBtn2 = gamepad->IsHeld(Digital::Button::B);
@@ -1361,4 +1398,5 @@ int getButtonState()
     }
   }
   return btn;
+#endif
 }

@@ -7,9 +7,11 @@ if [[ $# -lt 1 ]]; then
 fi
 
 EMULATOR="$1"
-LOG="uts_bulletml.log"
+LOG="${UT_LOG_FILE:-uts_bulletml.log}"
 MATCH="***UT_END***"
 CUE="BuildDrop/noiz2sa_bulletml_ut.cue"
+
+mkdir -p "$(dirname "$LOG")"
 
 stop_emulator() {
   if [[ -n ${EMULATOR_PID:-} ]] && kill -0 "$EMULATOR_PID" 2>/dev/null; then
@@ -34,7 +36,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
+prepare_mednafen_test_files() {
+  local mednafen_base="${MEDNAFEN_BASE_DIR:-/opt/saturn/mednafen}"
+  local pgconfig_dir="$mednafen_base/pgconfig"
+  local cheats_dir="$mednafen_base/cheats"
+  local cue_base
+
+  cue_base="$(basename "$CUE" .cue)"
+
+  mkdir -p "$pgconfig_dir" "$cheats_dir"
+  : > "$mednafen_base/ss.cfg"
+  : > "$pgconfig_dir/${cue_base}.ss.cfg"
+  : > "$cheats_dir/ss.cht"
+}
+
 if [[ "$EMULATOR" == "mednafen" ]]; then
+  prepare_mednafen_test_files
   CMD="mednafen -sound 0 -ss.cart debug -force_module ss $CUE"
 elif [[ "$EMULATOR" == "kronos" ]]; then
   CMD="kronos -a -ns -i $CUE"
@@ -55,7 +72,7 @@ $CMD > >(tee "$LOG") 2>&1 &
 EMULATOR_PID=$!
 
 START=$(date +%s)
-LIMIT=300
+LIMIT="${UT_TIMEOUT_SECONDS:-300}"
 
 while sleep 1; do
   NOW=$(date +%s)

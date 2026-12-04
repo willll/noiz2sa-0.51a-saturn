@@ -23,6 +23,9 @@
 #include "brgmng_mtd.h"
 #include "soundmanager.h"
 #include "degutil.h"
+#if NOIZ2SA_ENABLE_BACKUP_PERSISTENCE
+#include "hiscore_persistence.h"
+#endif
 
 int score;
 static int nextExtend, neAdd;
@@ -33,16 +36,8 @@ static int hsScene, hsScSc, hsOfs;
 
 static HiScore hiScore;
 
-#define PREF_FILE "NOIZ2SA.PRF"
 #define DEFAULT_HISCORE 100000
 #define DEFAULT_SCENE_HISCORE 10000
-
-static bool readInt32FromCd(SRL::Cd::File &file, int *value)
-{
-  if (!value)
-    return false;
-  return file.Read((int32_t)sizeof(int), value) == (int32_t)sizeof(int);
-}
 
 static void initHiScore()
 {
@@ -62,68 +57,31 @@ static void initHiScore()
   hiScore.stage = 0;
 }
 
-// Load preference.
+// Load preference: the defaults, replaced by the backup-memory save if there is one.
 void loadPreference()
 {
-  int i, j;
-  int version;
-  SRL::Cd::File prefFile(PREF_FILE);
-
   initHiScore();
-
-  // Preferences are read-only on Saturn (from CD image).
-  if (!prefFile.Exists() || !prefFile.Open())
-  {
-    return;
-  }
-
-  if (!readInt32FromCd(prefFile, &version) || version != VERSION_NUM)
-  {
-    prefFile.Close();
-    initHiScore();
-    return;
-  }
-
-  for (i = 0; i < STAGE_NUM; i++)
-  {
-    if (!readInt32FromCd(prefFile, &hiScore.stageScore[i]))
-    {
-      prefFile.Close();
-      initHiScore();
-      return;
-    }
-    for (j = 0; j < SCENE_NUM; j++)
-    {
-      if (!readInt32FromCd(prefFile, &hiScore.sceneScore[i][j]))
-      {
-        prefFile.Close();
-        initHiScore();
-        return;
-      }
-    }
-  }
-  for (i = 0; i < ENDLESS_STAGE_NUM; i++)
-  {
-    if (!readInt32FromCd(prefFile, &hiScore.stageScore[i + STAGE_NUM]))
-    {
-      prefFile.Close();
-      initHiScore();
-      return;
-    }
-  }
-  if (!readInt32FromCd(prefFile, &hiScore.stage))
-  {
-    prefFile.Close();
-    initHiScore();
-    return;
-  }
-  prefFile.Close();
+#if !HW_DEBUG && NOIZ2SA_ENABLE_BACKUP_PERSISTENCE
+  // Not in HW_DEBUG: intermittent backup bus issues can stall that soak build at boot.
+  loadHiScorePersistence(&hiScore); // a failed load leaves the defaults untouched
+#endif
 }
 
 // Save preference.
 void savePreference()
 {
+#if HW_DEBUG
+  return;
+#else
+#if NOIZ2SA_ENABLE_BACKUP_PERSISTENCE
+  if (saveHiScorePersistence(&hiScore) == HiScoreSaveStatus::Saved)
+  {
+    return;
+  }
+#endif
+
   // CD media is read-only on Saturn; keep in-memory highscores only.
+#endif
 }
 
 void initGameState(int stg)
@@ -133,7 +91,18 @@ void initGameState(int stg)
   nextExtend = 200000;
   neAdd = 300000;
   dsc = -1;
+#if HW_DEBUG
+  // left is stock count, and game over happens when it drops below 0.
+  // Total ships = left + 1, so clamp to at least one starting ship.
+  int hwDebugStartingShips = HW_DEBUG_STARTING_SHIPS;
+  if (hwDebugStartingShips < 1)
+  {
+    hwDebugStartingShips = 1;
+  }
+  left = hwDebugStartingShips - 1;
+#else
   left = 2;
+#endif
   hiScore.stage = stage = stg;
   hsScene = -1;
   drawRPanel();
@@ -207,8 +176,16 @@ void showScore()
 
 void drawScore()
 {
+  static uint32_t sLastScoreDrawMs = 0;
   if (dsc == score)
     return;
+  // At most twice a second: a redraw clears the panel, redraws the digits and re-uploads
+  // the panel by DMA, which cost 2-3 ms a frame when the score changed every frame.
+  // dsc == -1 (showScore(), new game) still redraws at once.
+  const uint32_t nowMs = SDL_GetTicks();
+  if (dsc != -1 && nowMs - sLastScoreDrawMs < 500u)
+    return;
+  sLastScoreDrawMs = nowMs;
   dsc = score;
   clearLPanel();
   drawNum(score, 118 / SCREEN_DIVISOR, 24 / SCREEN_DIVISOR, 28, 16 * 1 - 12, 16 * 1 - 3);
@@ -220,6 +197,7 @@ void drawScore()
 
 void drawRPanel()
 {
+
   int y;
   const char *str = "LEFT";
   clearRPanel();
@@ -233,7 +211,7 @@ void drawRPanel()
   {
     y = drawNumRight(stage + 1, 124 / SCREEN_DIVISOR, y, 24, 16 * 1 - 12, 16 * 1 - 3);
     drawLetter(38, 124 / SCREEN_DIVISOR, y, 24, 3, 16 * 1 - 12, 16 * 1 - 3, rpbuf);
-    y += (24 * 1.7f) / (float)SCREEN_DIVISOR;
+    y += ((Fxp::Convert(24) * 1.7f) / Fxp::Convert(SCREEN_DIVISOR)).As<int>();
     if (scene >= 10)
     {
       drawLetter('E' - 'A' + 10, 124 / SCREEN_DIVISOR, y, 24, 3, 16 * 1 - 12, 16 * 1 - 3, rpbuf);
@@ -317,7 +295,7 @@ static int mnp;
 
 int initTitleAtr()
 {
-  SRL::Logger::LogInfo("[CDDA] initTitleAtr: stopMusic()");
+  SRL::Logger::LogDebug("[CDDA] initTitleAtr: stopMusic()");
   stopMusic();
   titleCnt = 0;
   slcStg = hiScore.stage;
@@ -327,31 +305,20 @@ int initTitleAtr()
 
 void drawTitle()
 {
-  const char *title = "NOIZ2SA";
-  const int boxSize = 32 / SCREEN_DIVISOR;
-  const int step = 36 / SCREEN_DIVISOR;
-  const int totalWidth = 7 * step;
-  const int baseX = (160 - totalWidth) / 2;
-  const int baseY = 30 / SCREEN_DIVISOR;
+  static constexpr int kTitleSpriteCount = 7;
+  static constexpr int kOriginalVideoWidth = 640;
+  static constexpr int kOriginalLayerWidth = 320;
+  static constexpr int kOriginalTitleVideoX = 162;
+  static constexpr int kOriginalTitleVideoY = 16;
+  static constexpr int kOriginalTitleStep = 46;
+  static constexpr int kOriginalLayerOffsetX = (kOriginalVideoWidth - kOriginalLayerWidth) / 2;
 
-  for (int i = 0; title[i] != '\0'; i++)
+  for (int i = 0; i < kTitleSpriteCount; i++)
   {
-    const int x = baseX + i * step;
-    const int y = baseY;
-    drawBox(x, y, boxSize, boxSize, 1, 14, buf);
-
-    int idx = 37;
-    const char c = title[i];
-    if (c >= '0' && c <= '9')
-    {
-      idx = c - '0';
-    }
-    else if (c >= 'A' && c <= 'Z')
-    {
-      idx = c - 'A' + 10;
-    }
-
-    drawLetterBuf(idx, x, y, 12, 2, 15, 15, buf, 0);
+    drawSprite(
+        i,
+        (kOriginalTitleVideoX - kOriginalLayerOffsetX + i * kOriginalTitleStep) / SCREEN_DIVISOR,
+        kOriginalTitleVideoY / SCREEN_DIVISOR);
   }
 }
 
@@ -379,6 +346,17 @@ void moveTitleMenu()
   int btn = getButtonState();
   int p = -1;
   int sm;
+#if NOIZ2SA_TEST_MENU_AUTOSELECT > 0
+  // Test only (title_menu_smoke_test): starts the selected stage after N title ticks.
+  {
+    static int testTicks = 0;
+    if (++testTicks == NOIZ2SA_TEST_MENU_AUTOSELECT)
+    {
+      mnp = 1;
+      btn = PAD_BUTTON1;
+    }
+  }
+#endif
   if (pad & PAD_DOWN)
   {
     p = 2;
@@ -513,7 +491,7 @@ void initGameoverAtr()
 {
   goCnt = 0;
   mnp = 0;
-  SRL::Logger::LogInfo("[CDDA] initGameoverAtr: fadeMusic()");
+  SRL::Logger::LogDebug("[CDDA] initGameoverAtr: fadeMusic()");
   fadeMusic();
 }
 
@@ -523,6 +501,7 @@ void moveGameover()
   if (goCnt > 900 || (goCnt > 128 && mnp && (btn & PAD_BUTTON1)))
   {
     setHiScore();
+    savePreference(); // players power off instead of picking QUIT
     initTitle();
     return;
   }
@@ -554,7 +533,7 @@ void initStageClearAtr()
 {
   scCnt = 0;
   mnp = 0;
-  SRL::Logger::LogInfo("[CDDA] initStageClearAtr: fadeMusic()");
+  SRL::Logger::LogDebug("[CDDA] initStageClearAtr: fadeMusic()");
   fadeMusic();
 }
 
@@ -564,6 +543,7 @@ void moveStageClear()
   if (scCnt > 900 || (scCnt > 128 && mnp && (btn & PAD_BUTTON1)))
   {
     setHiScore();
+    savePreference(); // players power off instead of picking QUIT
     initTitle();
     return;
   }

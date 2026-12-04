@@ -2,9 +2,170 @@
 #define BULLETMLRUNNER_HPP_
 
 #include <cstdint>
+#include <cstddef>
+#include <srl.hpp>
 
 #include "bulletmlparser_blb.hpp"
+#include "bulletml_alloc_latch.h"
 #include <srl_log.hpp>
+
+namespace bulletml_runner_trace {
+struct RunnerAllocStats {
+    std::size_t objectAllocCalls = 0;
+    std::size_t objectFreeCalls = 0;
+    std::size_t arrayAllocCalls = 0;
+    std::size_t arrayFreeCalls = 0;
+    std::size_t objectLiveBytes = 0;
+    std::size_t arrayLiveBytes = 0;
+};
+
+inline RunnerAllocStats& stats() {
+    static RunnerAllocStats s{};
+    return s;
+}
+
+inline void noteAlloc(std::size_t bytes, bool arrayAlloc) {
+    RunnerAllocStats& s = stats();
+    if (arrayAlloc) {
+        s.arrayAllocCalls++;
+        s.arrayLiveBytes += bytes;
+    } else {
+        s.objectAllocCalls++;
+        s.objectLiveBytes += bytes;
+    }
+}
+
+inline void noteFree(std::size_t bytes, bool arrayFree) {
+    RunnerAllocStats& s = stats();
+    if (arrayFree) {
+        s.arrayFreeCalls++;
+        if (s.arrayLiveBytes >= bytes) {
+            s.arrayLiveBytes -= bytes;
+        } else {
+            s.arrayLiveBytes = 0;
+        }
+    } else {
+        s.objectFreeCalls++;
+        if (s.objectLiveBytes >= bytes) {
+            s.objectLiveBytes -= bytes;
+        } else {
+            s.objectLiveBytes = 0;
+        }
+    }
+}
+}
+
+/**
+ * BulletML Task Stack Memory Optimization (Hardware Stress Test Hardening):
+ *
+ * The task stack now uses a two-part growth strategy to reduce HWRAM pressure:
+ * 1. Initial capacity set to 32 (instead of 16) to avoid immediate growth during
+ *    typical patterns. Cost: +512 bytes per foe (~1% HWRAM overhead).
+ * 2. Growth by +32 per expansion (instead of doubling) to reduce fragmentation and
+ *    avoid oversizing when only a few additional tasks are needed.
+ *    Example: 32 → 64 → 96 → 128 (instead of 32 → 64 → 128 → 256)
+ *
+ * Peak task utilization is now tracked (getPeakTaskCount()) to validate that the
+ * optimization prevents future allocation failures under high-fanout BulletML patterns.
+ * A single failure was observed at capacity=16 when an action fanout of 114 children
+ * needed to grow to 128 tasks; starting at 32 with linear growth eliminates that spike.
+ */
+
+
+inline void logBulletMlAllocFailure(const char* tag, uint32_t count = 0) {
+    const uint32_t failCount = recordBulletMlAllocFailure();
+    if (failCount <= 8 || (failCount % 64) == 0) {
+        if (count > 0) {
+            SRL::Logger::LogWarning("[BML-ALLOC] failed tag=%s count=%lu total_fail=%lu",
+                                    tag,
+                                    (unsigned long)count,
+                                    (unsigned long)failCount);
+        } else {
+            SRL::Logger::LogWarning("[BML-ALLOC] failed tag=%s total_fail=%lu",
+                                    tag,
+                                    (unsigned long)failCount);
+        }
+    }
+}
+
+template <typename T>
+inline T* allocBulletMlArray(const char* tag, uint32_t count) {
+    if (count == 0) return nullptr;
+    if (hasBulletMlAllocFailureLatched()) {
+        return nullptr;
+    }
+    bulletml_runner_trace::noteAlloc(sizeof(T) * count, true);
+    T* ptr = lwnew T[count];
+    if (!ptr) {
+        bulletml_runner_trace::noteFree(sizeof(T) * count, true);
+        logBulletMlAllocFailure(tag, count);
+    }
+    return ptr;
+}
+
+template <typename T, typename... Args>
+inline T* allocBulletMlObject(const char* tag, Args... args) {
+    if (hasBulletMlAllocFailureLatched()) {
+        return nullptr;
+    }
+    bulletml_runner_trace::noteAlloc(sizeof(T), false);
+    // HWRAM, not LWRAM: this is only ever called for BulletMLRunnerImpl
+    // (allocBulletMlArray<Task> is the separate, LWRAM-resident path for
+    // Task arrays). See bulletml_runtime_factory.h for the matching move
+    // of the BulletMLState/node/param/impl-array pools.
+    T* ptr = hwnew T(args...);
+    if (!ptr) {
+        bulletml_runner_trace::noteFree(sizeof(T), false);
+        logBulletMlAllocFailure(tag);
+    }
+    return ptr;
+}
+
+template <typename T>
+inline void freeBulletMlObject(T*& ptr) {
+    if (!ptr) {
+        return;
+    }
+    bulletml_runner_trace::noteFree(sizeof(T), false);
+    delete ptr;
+    ptr = nullptr;
+}
+
+template <typename T>
+inline void freeBulletMlArray(T*& ptr, uint32_t count) {
+    if (!ptr) {
+        return;
+    }
+    bulletml_runner_trace::noteFree(sizeof(T) * count, true);
+    delete[] ptr;
+    ptr = nullptr;
+}
+
+inline std::size_t getBulletMlRunnerObjectLiveBytes() {
+    return bulletml_runner_trace::stats().objectLiveBytes;
+}
+
+inline std::size_t getBulletMlRunnerArrayLiveBytes() {
+    return bulletml_runner_trace::stats().arrayLiveBytes;
+}
+
+inline std::size_t getBulletMlRunnerLiveBytes() {
+    return getBulletMlRunnerObjectLiveBytes() + getBulletMlRunnerArrayLiveBytes();
+}
+
+inline void getBulletMlRunnerObjectCallCounts(std::size_t& allocCalls, std::size_t& freeCalls) {
+    const bulletml_runner_trace::RunnerAllocStats& s = bulletml_runner_trace::stats();
+    allocCalls = s.objectAllocCalls;
+    freeCalls = s.objectFreeCalls;
+}
+
+inline void getBulletMlRunnerArrayCallCounts(std::size_t& allocCalls, std::size_t& freeCalls) {
+    const bulletml_runner_trace::RunnerAllocStats& s = bulletml_runner_trace::stats();
+    allocCalls = s.arrayAllocCalls;
+    freeCalls = s.arrayFreeCalls;
+}
+
+using SRL::Math::Types::Fxp;
 
 class BulletMLRunnerImpl;
 
@@ -16,31 +177,31 @@ public:
     virtual ~BulletMLRunner();
 
     /// Get bullet direction (degrees)
-    virtual double getBulletDirection() { return 0.0; }
+    virtual Fxp getBulletDirection() { return Fxp::Convert(0); }
 
     /// Get aim direction (degrees)
-    virtual double getAimDirection() { return 0.0; }
+    virtual Fxp getAimDirection() { return Fxp::Convert(0); }
 
     /// Get bullet speed
-    virtual double getBulletSpeed() { return 0.0; }
+    virtual Fxp getBulletSpeed() { return Fxp::Convert(0); }
 
     /// Get default speed
-    virtual double getDefaultSpeed() { return 1.0; }
+    virtual Fxp getDefaultSpeed() { return Fxp::Convert(1); }
 
     /// Get difficulty rank [0..1]
-    virtual double getRank() { return 0.0; }
+    virtual Fxp getRank() { return Fxp::Convert(0); }
 
     /// Random source for formulas
-    virtual double getRand() { return 0.0; }
+    virtual Fxp getRand() { return Fxp::Convert(0); }
 
     /// Create a simple bullet
-    virtual void createSimpleBullet(double direction, double speed) {
+    virtual void createSimpleBullet(Fxp direction, Fxp speed) {
         (void)direction;
         (void)speed;
     }
 
     /// Create a bullet with action state
-    virtual void createBullet(BulletMLState* state, double direction, double speed) {
+    virtual void createBullet(BulletMLState* state, Fxp direction, Fxp speed) {
         (void)state;
         (void)direction;
         (void)speed;
@@ -53,12 +214,12 @@ public:
     virtual void doVanish() {}
 
     /// Optional motion/accel hooks
-    virtual void doChangeDirection(double) {}
-    virtual void doChangeSpeed(double) {}
-    virtual void doAccelX(double) {}
-    virtual void doAccelY(double) {}
-    virtual double getBulletSpeedX() { return 0.0; }
-    virtual double getBulletSpeedY() { return 0.0; }
+    virtual void doChangeDirection(Fxp) {}
+    virtual void doChangeSpeed(Fxp) {}
+    virtual void doAccelX(Fxp) {}
+    virtual void doAccelY(Fxp) {}
+    virtual Fxp getBulletSpeedX() { return Fxp::Convert(0); }
+    virtual Fxp getBulletSpeedY() { return Fxp::Convert(0); }
 
     /// Execute one frame worth of commands
     virtual void run();
@@ -73,6 +234,7 @@ protected:
     BulletMLState* state_;
     BulletMLRunnerImpl** impls_;
     uint16_t impl_count_;
+    uint16_t impl_capacity_;
 
 private:
     BulletMLRunner(const BulletMLRunner&);
@@ -86,8 +248,6 @@ public:
           runner_(runner),
           end_(false),
           wait_until_turn_(0),
-          nodes_(nullptr),
-          node_count_(0),
           tasks_(nullptr),
           task_count_(0),
           task_capacity_(0),
@@ -102,57 +262,61 @@ public:
           has_dir_(false),
           has_prev_spd_(false),
           has_prev_dir_(false),
-          spd_(0.0),
-          dir_(0.0),
-          prev_spd_(0.0),
-          prev_dir_(0.0) {
+          spd_(Fxp::Convert(0)),
+          dir_(Fxp::Convert(0)),
+          prev_spd_(Fxp::Convert(0)),
+          prev_dir_(Fxp::Convert(0)),
+          expand_name_(0),
+          expand_ref_id_(0),
+          expand_fanout_(0),
+          expand_child_count_(0),
+          peak_task_count_(0) {
         if (!state || !runner_) {
             end_ = true;
             return;
         }
 
+        if (!isLikelySh2RamPointer(runner_)) {
+            SRL::Logger::LogWarning(
+                "[BML-RUNNER] invalid runner pointer in ctor this=%p runner=%p",
+                static_cast<void*>(this),
+                static_cast<void*>(runner_));
+            end_ = true;
+            destroyBulletMlState(state);
+            return;
+        }
+
         parser_ = state->getParser();
 
-        node_count_ = state->getNodeCount();
-        if (node_count_ > 0 && state->getNodes()) {
-            nodes_ = lwnew BulletMLNode*[node_count_];
-            if (!nodes_) {
-                end_ = true;
-                delete state;
-                return;
-            }
-            for (uint16_t i = 0; i < node_count_; ++i) {
-                nodes_[i] = state->getNodes()[i];
-            }
-        }
+        const uint16_t nc = static_cast<uint16_t>(state->getNodeCount());
+        BulletMLNode** const stateNodes = (nc > 0) ? state->getNodes() : nullptr;
 
         copyParameters(state->getParameters(), state->getParameterCount());
 
-        delete state;
-
-        if (!ensureTaskCapacity(static_cast<uint16_t>(node_count_ + 8))) {
+        if (!ensureTaskCapacity(static_cast<uint16_t>(nc + 8))) {
+            destroyBulletMlState(state);
             end_ = true;
             return;
         }
 
-        for (int i = static_cast<int>(node_count_) - 1; i >= 0; --i) {
-            pushNodeTask(nodes_[i]);
+        if (nc > 0 && stateNodes) {
+            for (int i = static_cast<int>(nc) - 1; i >= 0; --i) {
+                pushNodeTask(stateNodes[i]);
+            }
         }
+
+        destroyBulletMlState(state);
         wait_until_turn_ = runner_->getTurn();
     }
 
     ~BulletMLRunnerImpl() {
-        delete[] nodes_;
-        nodes_ = nullptr;
-        node_count_ = 0;
-
-        delete[] tasks_;
+        recycleTaskBuffer(tasks_, task_capacity_);
         tasks_ = nullptr;
         task_count_ = 0;
         task_capacity_ = 0;
 
         if (owns_params_) {
-            delete[] params_;
+            bulletml_state_pool::recyclePooledArray(params_, bulletml_state_pool::getBucketedCapacity(param_count_));
         }
         params_ = nullptr;
         param_count_ = 0;
@@ -161,8 +325,125 @@ public:
 
     bool isEnd() const { return end_; }
 
+    uint16_t getPeakTaskCount() const { return peak_task_count_; }
+
+    // Initialise the task-buffer slab pool.  Call once at startup after LWRAM
+    // is otherwise settled (background buffers allocated, BML parsers loaded).
+    // Returns true on success; false if the LWRAM allocation failed.
+    static bool InitTaskPool() {
+        const bool ok = getTaskPool().init();
+        if (ok) {
+            SRL::Logger::LogInfo(
+                "[BML-POOL] task-buffer pool ready: slots=%u slot_cap=%u lwram_bytes=%lu",
+                (unsigned)TaskBufferPool::kSlotCount,
+                (unsigned)TaskBufferPool::kSlotCapacity,
+                (unsigned long)(static_cast<uint32_t>(TaskBufferPool::kSlotCount) *
+                                TaskBufferPool::kSlotCapacity * sizeof(Task)));
+        } else {
+            SRL::Logger::LogWarning("[BML-POOL] task-buffer pool init FAILED (LWRAM exhausted?)");
+        }
+        return ok;
+    }
+
+    // Free the pool LWRAM block.  Only call during a full program restart;
+    // do NOT call during normal clearFoes/latch-recovery cycles.
+    static void DeinitTaskPool() {
+        getTaskPool().deinit();
+    }
+
+    // Number of pool slots currently available (for heartbeat diagnostics).
+    static uint16_t GetTaskPoolFreeSlots() {
+        return getTaskPool().availableSlots();
+    }
+
+    static uint32_t GetTaskPoolReservedBytes() {
+        return static_cast<uint32_t>(TaskBufferPool::kSlotCount) *
+               TaskBufferPool::kSlotCapacity * sizeof(Task);
+    }
+
+    static uint32_t GetTaskBufferCacheBytes() {
+        return static_cast<uint32_t>(getTaskBufferCache().capacity) * sizeof(Task);
+    }
+
+    static void ReleaseTaskBufferCache() {
+        // Clear the single-slot cache used for grown (>kSlotCapacity) buffers.
+        // Pool slots are returned incrementally by impl destructors — no pool
+        // reset is needed here.
+        TaskBufferCache& cache = getTaskBufferCache();
+        if (cache.ptr) {
+            freeBulletMlArray(cache.ptr, cache.capacity);
+            cache.ptr = nullptr;
+            cache.capacity = 0;
+        }
+    }
+
+    static bool PreallocateTaskBufferCache(uint16_t capacity) {
+        if (capacity == 0) {
+            return true;
+        }
+
+        TaskBufferCache& cache = getTaskBufferCache();
+        if (cache.ptr && cache.capacity >= capacity) {
+            return true;
+        }
+
+        Task* ptr = allocBulletMlArray<Task>("runner.tasks.prealloc", capacity);
+        if (!ptr) {
+            return false;
+        }
+
+        if (cache.ptr) {
+            freeBulletMlArray(cache.ptr, cache.capacity);
+        }
+
+        cache.ptr = ptr;
+        cache.capacity = capacity;
+        return true;
+    }
+
+    static uint16_t GetTaskBufferCacheCapacity() {
+        return getTaskBufferCache().capacity;
+    }
+
+    static void EnableStartupOnlyAllocation(bool enabled) {
+        isStartupOnlyAllocationEnabled() = enabled;
+    }
+
+    static bool IsStartupOnlyAllocationEnabled() {
+        return isStartupOnlyAllocationEnabled();
+    }
+
+    static void BeginStartupPreallocation() {
+        isStartupPreallocationPhase() = true;
+    }
+
+    static void EndStartupPreallocation() {
+        isStartupPreallocationPhase() = false;
+    }
+
+    static bool IsStartupPreallocationPhase() {
+        return isStartupPreallocationPhase();
+    }
+
     void run() {
         if (end_) return;
+        if (!isLikelySh2RamPointer(runner_) || safeRunnerTurn() < 0) {
+            if (capacity_fail_logs_ < 12) {
+                ++capacity_fail_logs_;
+                SRL::Logger::LogWarning(
+                    "[BML-RUNNER] invalid runner pointer in run this=%p runner=%p",
+                    static_cast<void*>(this),
+                    static_cast<void*>(runner_));
+            }
+            end_ = true;
+            task_count_ = 0;
+            return;
+        }
+        if (hasBulletMlAllocFailureLatched()) {
+            end_ = true;
+            task_count_ = 0;
+            return;
+        }
 
         applyChanges();
 
@@ -175,6 +456,11 @@ public:
         }
 
         if (now < wait_until_turn_) return;
+
+        // Track peak task stack utilization for telemetry
+        if (task_count_ > peak_task_count_) {
+            peak_task_count_ = task_count_;
+        }
 
         int safety = 0;
         while (task_count_ > 0 && runner_->getTurn() >= wait_until_turn_) {
@@ -199,12 +485,17 @@ public:
                     break;
                 case TASK_POP_PARAMS:
                     if (owns_params_) {
-                        delete[] params_;
+                        bulletml_state_pool::recyclePooledArray(params_, bulletml_state_pool::getBucketedCapacity(param_count_));
                     }
                     params_ = task.saved_params;
                     param_count_ = task.saved_count;
                     owns_params_ = task.saved_owns;
                     break;
+            }
+
+            if (end_) {
+                task_count_ = 0;
+                return;
             }
 
             // Guard against pathological no-wait scripts.
@@ -223,40 +514,277 @@ public:
     }
 
 private:
-    enum TaskType {
+    static constexpr uint16_t kMaxTaskCapacity = 2048;
+
+    enum TaskType : uint8_t {
         TASK_NODE = 0,
         TASK_REPEAT = 1,
         TASK_POP_PARAMS = 2,
     };
 
+    // Field order matters: the four pointer/int members are grouped first
+    // (each already 4-byte aligned, no gaps between them), then the three
+    // sub-word members (2+1+1 bytes) are grouped last so they pack into a
+    // single trailing 4-byte word with no padding. This gives sizeof(Task)
+    // == 20 instead of 24 (the naive largest-to-smallest order still pads
+    // to 24, since 23 content bytes round up to the next 4-byte multiple
+    // either way) - saving 4 bytes x kSlotCount x kSlotCapacity in the pool.
+    // repeat_remaining stays `int`, not narrowed: times_num (bulletmlrunner.hpp
+    // ~1484) is only warned, never clamped, past 512, so a pattern-authored
+    // repeat count could in principle exceed int16_t range.
     struct Task {
-        TaskType type;
         BulletMLNode* node;
+        BulletMLNode* repeat_action;  // repeat task field
+        int repeat_remaining;         // repeat task field
+        Fxp* saved_params;            // param restore task field
 
-        // repeat task fields
-        BulletMLNode* repeat_action;
-        int repeat_remaining;
-
-        // param restore task fields
-        double* saved_params;
-        uint16_t saved_count;
-        bool saved_owns;
+        uint16_t saved_count;  // param restore task field
+        bool saved_owns;       // param restore task field
+        TaskType type;
     };
 
     struct LinearChange {
         int start_turn;
         int end_turn;
-        double first;
-        double last;
-        double gradient;
+        Fxp first;
+        Fxp last;
+        Fxp gradient;
     };
 
-    bool ensureTaskCapacity(uint16_t needed) {
+    struct TaskBufferCache {
+        Task* ptr;
+        uint16_t capacity;
+    };
+
+    // Pre-allocated slab pool for standard-capacity (32-task) task buffers.
+    //
+    // All concurrent task buffers are served from a single contiguous LWRAM
+    // allocation (one lwnew at InitTaskPool() time, never freed during gameplay).
+    // acquire()/release() are O(1) HWRAM stack operations — zero LWRAM heap
+    // churn across clearFoes() cycles, eliminating the fragmentation that caused
+    // the entity-count degradation (186→64→28→9) observed on real hardware.
+    //
+    // kSlotCount/kSlotCapacity are CMake-configurable (NOIZ2SA_TASKPOOL_SLOT_COUNT/
+    // NOIZ2SA_TASKPOOL_SLOT_CAPACITY). A 45-minute real-hardware endless-mode
+    // soak on 2026-09-14 peaked at 124 concurrent slots. InitTaskPool() logs the
+    // pool's actual size at boot ([BML-POOL] ... lwram_bytes=).
+#ifndef NOIZ2SA_TASKPOOL_SLOT_CAPACITY
+#define NOIZ2SA_TASKPOOL_SLOT_CAPACITY 32
+#endif
+#ifndef NOIZ2SA_TASKPOOL_SLOT_COUNT
+#define NOIZ2SA_TASKPOOL_SLOT_COUNT 220 // keep in sync with the CMake default
+#endif
+    struct TaskBufferPool {
+        static constexpr uint16_t kSlotCapacity = NOIZ2SA_TASKPOOL_SLOT_CAPACITY;
+        static constexpr uint16_t kSlotCount    = NOIZ2SA_TASKPOOL_SLOT_COUNT;
+
+        Task*    base;
+        uint16_t freeStack[kSlotCount];
+        uint16_t freeTop;
+
+        TaskBufferPool() : base(nullptr), freeTop(0) {
+            for (uint16_t i = 0; i < kSlotCount; ++i) {
+                freeStack[i] = 0;
+            }
+        }
+
+        bool init() {
+            if (base) return true;
+            base = lwnew Task[static_cast<uint32_t>(kSlotCount) * kSlotCapacity];
+            if (!base) return false;
+            bulletml_runner_trace::noteAlloc(
+                sizeof(Task) * static_cast<uint32_t>(kSlotCount) * kSlotCapacity,
+                true);
+            freeTop = kSlotCount;
+            for (uint16_t i = 0; i < kSlotCount; ++i) {
+                freeStack[i] = i;
+            }
+            return true;
+        }
+
+        void deinit() {
+            if (base) {
+                bulletml_runner_trace::noteFree(
+                    sizeof(Task) * static_cast<uint32_t>(kSlotCount) * kSlotCapacity,
+                    true);
+                delete[] base;
+            }
+            base     = nullptr;
+            freeTop  = 0;
+        }
+
+        bool isInitialized() const { return base != nullptr; }
+
+        Task* acquire(uint16_t& outCapacity) {
+            if (!base || freeTop == 0) {
+                outCapacity = 0;
+                return nullptr;
+            }
+            const uint16_t slot = freeStack[--freeTop];
+            outCapacity = kSlotCapacity;
+            return base + static_cast<uint32_t>(slot) * kSlotCapacity;
+        }
+
+        bool release(Task* ptr) {
+            if (!base || !ptr) return false;
+            const ptrdiff_t offset = ptr - base;
+            if (offset < 0 || static_cast<uint32_t>(offset) >=
+                    static_cast<uint32_t>(kSlotCount) * kSlotCapacity) return false;
+            if ((static_cast<uint32_t>(offset) % kSlotCapacity) != 0) return false;
+            if (freeTop >= kSlotCount) return false;
+            freeStack[freeTop++] = static_cast<uint16_t>(offset / kSlotCapacity);
+            return true;
+        }
+
+        uint16_t availableSlots() const { return freeTop; }
+    };
+
+    static TaskBufferPool& getTaskPool() {
+        static TaskBufferPool pool;
+        return pool;
+    }
+
+    static TaskBufferCache& getTaskBufferCache() {
+        static TaskBufferCache cache = {nullptr, 0};
+        return cache;
+    }
+
+    static bool& isStartupOnlyAllocationEnabled() {
+        static bool enabled = false;
+        return enabled;
+    }
+
+    static bool& isStartupPreallocationPhase() {
+        static bool prealloc = false;
+        return prealloc;
+    }
+
+    static Task* takeCachedTaskBuffer(uint16_t needed, uint16_t& outCapacity) {
+        // Serve standard-capacity requests from the pool (no LWRAM heap churn).
+        if (needed <= TaskBufferPool::kSlotCapacity) {
+            Task* t = getTaskPool().acquire(outCapacity);
+            if (t) return t;
+        }
+
+        // Fall back to the single-slot cache for grown (>kSlotCapacity) buffers.
+        TaskBufferCache& cache = getTaskBufferCache();
+        if (cache.ptr && cache.capacity >= needed) {
+            Task* out   = cache.ptr;
+            outCapacity = cache.capacity;
+            cache.ptr      = nullptr;
+            cache.capacity = 0;
+            return out;
+        }
+
+        outCapacity = 0;
+        return nullptr;
+    }
+
+    static void recycleTaskBuffer(Task* ptr, uint16_t capacity) {
+        if (!ptr || capacity == 0) return;
+
+        // Return standard-capacity buffers to the pool.
+        if (capacity == TaskBufferPool::kSlotCapacity) {
+            if (getTaskPool().release(ptr)) {
+                return;
+            }
+        }
+
+        // Single-slot cache for grown (>kSlotCapacity) buffers.
+        TaskBufferCache& cache = getTaskBufferCache();
+
+        if (!cache.ptr) {
+            cache.ptr      = ptr;
+            cache.capacity = capacity;
+            return;
+        }
+
+        if (capacity > cache.capacity) {
+            freeBulletMlArray(cache.ptr, cache.capacity);
+            cache.ptr      = ptr;
+            cache.capacity = capacity;
+            return;
+        }
+
+        freeBulletMlArray(ptr, capacity);
+    }
+
+    static bool isLikelySh2RamPointer(const void* ptr) {
+        if (!ptr) {
+            return false;
+        }
+
+        const std::uintptr_t addr = reinterpret_cast<std::uintptr_t>(ptr);
+        const bool isUncachedSh2Ram = (addr >= 0x06000000u && addr < 0x06100000u);
+        const bool isCachedSh2Ram = (addr >= 0x26000000u && addr < 0x26100000u);
+        const bool isLowWorkRam = (addr >= 0x00200000u && addr < 0x00300000u);
+        if (!(isUncachedSh2Ram || isCachedSh2Ram || isLowWorkRam)) {
+            return false;
+        }
+
+        return (addr & 0x3u) == 0u;
+    }
+
+    int safeRunnerTurn() const {
+        if (!isLikelySh2RamPointer(runner_)) {
+            return -1;
+        }
+
+        return runner_->getTurn();
+    }
+
+    void setExpansionContext(BulletMLNode::Name name, uint32_t ref_id, uint32_t fanout, uint32_t child_count) {
+        expand_name_ = static_cast<uint8_t>(name);
+        expand_ref_id_ = ref_id;
+        expand_fanout_ = fanout;
+        expand_child_count_ = child_count;
+    }
+
+    bool ensureTaskCapacity(uint32_t needed) {
         if (needed <= task_capacity_) return true;
 
-        uint16_t new_cap = (task_capacity_ == 0) ? 16 : task_capacity_;
+        const int safeTurn = safeRunnerTurn();
+        // The guard must not depend on the log cap: it has to run every time.
+        if (safeTurn < 0) {
+            if (capacity_fail_logs_ < 12) {
+                ++capacity_fail_logs_;
+                SRL::Logger::LogWarning(
+                    "[BML-RUNNER] invalid runner pointer in ensureTaskCapacity this=%p runner=%p needed=%u cap=%u count=%u",
+                    static_cast<void*>(this),
+                    static_cast<void*>(runner_),
+                    static_cast<unsigned>(needed),
+                    static_cast<unsigned>(task_capacity_),
+                    static_cast<unsigned>(task_count_));
+            }
+            end_ = true;
+            task_count_ = 0;
+            return false;
+        }
+
+        if (needed > kMaxTaskCapacity) {
+            if (capacity_fail_logs_ < 12) {
+                ++capacity_fail_logs_;
+                SRL::Logger::LogWarning(
+                    "[BML-RUNNER] Task capacity hard limit (needed=%u cap=%u count=%u curr_cap=%u turn=%d wait=%d ctx_name=%u ctx_ref=%u ctx_fanout=%u ctx_children=%u)",
+                    static_cast<unsigned>(needed),
+                    static_cast<unsigned>(kMaxTaskCapacity),
+                    static_cast<unsigned>(task_count_),
+                    static_cast<unsigned>(task_capacity_),
+                    safeTurn,
+                    wait_until_turn_,
+                    static_cast<unsigned>(expand_name_),
+                    static_cast<unsigned>(expand_ref_id_),
+                    static_cast<unsigned>(expand_fanout_),
+                    static_cast<unsigned>(expand_child_count_));
+            }
+            return false;
+        }
+
+        // Start with 32 instead of 16 to reduce initial allocation spike
+        uint16_t new_cap = (task_capacity_ == 0) ? 32 : task_capacity_;
+        // Grow by +32 instead of doubling to avoid wasting capacity
         while (new_cap < needed) {
-            uint16_t grown = static_cast<uint16_t>(new_cap * 2);
+            uint16_t grown = static_cast<uint16_t>(new_cap + 32);
             if (grown <= new_cap) {
                 new_cap = needed;
                 break;
@@ -264,26 +792,79 @@ private:
             new_cap = grown;
         }
 
-        Task* t = lwnew Task[new_cap];
+        if (new_cap > kMaxTaskCapacity) {
+            new_cap = kMaxTaskCapacity;
+        }
+
+        if (new_cap < needed) {
+            SRL::Logger::LogWarning("[BML-RUNNER] Task capacity clamp insufficient (needed=%u, capped=%u)",
+                                    static_cast<unsigned>(needed), new_cap);
+            return false;
+        }
+
+        uint16_t cached_cap = 0;
+        Task* t = takeCachedTaskBuffer(new_cap, cached_cap);
+        if (!t) {
+            if (isStartupOnlyAllocationEnabled() && !isStartupPreallocationPhase()) {
+                if (capacity_fail_logs_ < 12) {
+                    ++capacity_fail_logs_;
+                    SRL::Logger::LogWarning(
+                        "[BML-RUNNER] startup-only allocation policy blocked task growth needed=%u current=%u turn=%d",
+                        static_cast<unsigned>(needed),
+                        static_cast<unsigned>(task_capacity_),
+                        safeTurn);
+                }
+                return false;
+            }
+            t = allocBulletMlArray<Task>("runner.tasks", new_cap);
+        }
         if (!t) return false;
+
+        if (cached_cap > 0 && cached_cap >= new_cap) {
+            new_cap = cached_cap;
+        }
+
         for (uint16_t i = 0; i < task_count_; ++i) {
             t[i] = tasks_[i];
         }
-        delete[] tasks_;
+        recycleTaskBuffer(tasks_, task_capacity_);
         tasks_ = t;
         task_capacity_ = new_cap;
         return true;
     }
 
+    bool validateTaskStack(const char* where) {
+        if (task_count_ <= task_capacity_) return true;
+        SRL::Logger::LogWarning("[BML-RUNNER] Task stack corruption at %s (count=%u, cap=%u)",
+                                where, task_count_, task_capacity_);
+        end_ = true;
+        task_count_ = 0;
+        return false;
+    }
+
     bool pushTask(const Task& task) {
-        if (!ensureTaskCapacity(static_cast<uint16_t>(task_count_ + 1))) {
+        if (!validateTaskStack("push")) {
             return false;
         }
+
+        const uint32_t needed = static_cast<uint32_t>(task_count_) + 1U;
+        if (!ensureTaskCapacity(needed)) {
+            end_ = true;
+            return false;
+        }
+
+        if (!validateTaskStack("push-post-alloc")) {
+            return false;
+        }
+
         tasks_[task_count_++] = task;
         return true;
     }
 
     bool popTask(Task& out) {
+        if (!validateTaskStack("pop")) {
+            return false;
+        }
         if (task_count_ == 0) return false;
         out = tasks_[--task_count_];
         return true;
@@ -313,7 +894,7 @@ private:
         return pushTask(t);
     }
 
-    bool pushPopParamsTask(double* saved_params, uint16_t saved_count, bool saved_owns) {
+    bool pushPopParamsTask(Fxp* saved_params, uint16_t saved_count, bool saved_owns) {
         Task t;
         t.type = TASK_POP_PARAMS;
         t.node = nullptr;
@@ -341,7 +922,7 @@ private:
         while (*p && isSpace(*p)) ++p;
     }
 
-    double parseNumberLiteral(const char*& p) const {
+    Fxp parseNumberLiteral(const char*& p) const {
         const char* start = p;
 
         if (*p == '+' || *p == '-') ++p;
@@ -365,17 +946,17 @@ private:
             ++q;
         }
 
-        double value = 0.0;
+        Fxp value = 0.0;
         while (isDigit(*q)) {
-            value = value * 10.0 + static_cast<double>(*q - '0');
+            value = value * 10.0 + Fxp::Convert(*q - '0');
             ++q;
         }
 
         if (*q == '.') {
             ++q;
-            double base = 0.1;
+            Fxp base = 0.1;
             while (isDigit(*q)) {
-                value += static_cast<double>(*q - '0') * base;
+                value += Fxp::Convert(*q - '0') * base;
                 base *= 0.1;
                 ++q;
             }
@@ -395,7 +976,7 @@ private:
                 exp = exp * 10 + (*q - '0');
                 ++q;
             }
-            double scale = 1.0;
+            Fxp scale = 1.0;
             while (exp-- > 0) scale *= 10.0;
             if (exp_neg) value /= scale;
             else value *= scale;
@@ -404,8 +985,8 @@ private:
         return neg ? -value : value;
     }
 
-    double parseExpression(const char*& p) {
-        double v = parseTerm(p);
+    Fxp parseExpression(const char*& p) {
+        Fxp v = parseTerm(p);
         while (true) {
             skipSpaces(p);
             if (*p == '+') {
@@ -421,8 +1002,8 @@ private:
         return v;
     }
 
-    double parseTerm(const char*& p) {
-        double v = parseFactor(p);
+    Fxp parseTerm(const char*& p) {
+        Fxp v = parseFactor(p);
         while (true) {
             skipSpaces(p);
             if (*p == '*') {
@@ -430,7 +1011,7 @@ private:
                 v *= parseFactor(p);
             } else if (*p == '/') {
                 ++p;
-                const double rhs = parseFactor(p);
+                const Fxp rhs = parseFactor(p);
                 if (rhs != 0.0) v /= rhs;
             } else {
                 break;
@@ -439,7 +1020,7 @@ private:
         return v;
     }
 
-    double parseVariable(const char*& p) {
+    Fxp parseVariable(const char*& p) {
         if (*p != '$') return 0.0;
         ++p;
 
@@ -471,7 +1052,7 @@ private:
         return 0.0;
     }
 
-    double parseFactor(const char*& p) {
+    Fxp parseFactor(const char*& p) {
         skipSpaces(p);
 
         if (*p == '\0') return 0.0;
@@ -486,7 +1067,7 @@ private:
         }
         if (*p == '(') {
             ++p;
-            const double v = parseExpression(p);
+            const Fxp v = parseExpression(p);
             skipSpaces(p);
             if (*p == ')') ++p;
             return v;
@@ -503,17 +1084,33 @@ private:
         return 0.0;
     }
 
-    double evalNodeValue(const BulletMLNode* node) {
+    Fxp evalNodeValue(const BulletMLNode* node) {
         if (!node) return 0.0;
+        if (node->getValueKind() == BulletMLNode::value_constant) {
+            return Fxp::BuildRaw(node->getConstantRaw());
+        }
         const char* s = node->getValue();
         if (!s || s[0] == '\0') return 0.0;
         const char* p = s;
-        return parseExpression(p);
+        const Fxp v = parseExpression(p);
+        if (node->getValueKind() == BulletMLNode::value_unchecked) {
+            // Without $rank/$rand/$n the formula always gives this result: keep it.
+            bool variable = false;
+            for (const char* q = s; *q != '\0'; ++q) {
+                if (*q == '$') {
+                    variable = true;
+                    break;
+                }
+            }
+            node->cacheValue(variable ? BulletMLNode::value_variable : BulletMLNode::value_constant,
+                             v.RawValue());
+        }
+        return v;
     }
 
-    void copyParameters(const double* src, uint16_t count) {
+    void copyParameters(const Fxp* src, uint16_t count) {
         if (owns_params_) {
-            delete[] params_;
+            bulletml_state_pool::recyclePooledArray(params_, bulletml_state_pool::getBucketedCapacity(param_count_));
             owns_params_ = false;
         }
         params_ = nullptr;
@@ -521,7 +1118,8 @@ private:
 
         if (!src || count == 0) return;
 
-        double* p = lwnew double[count];
+        uint16_t dummy_cap = 0;
+        Fxp* p = bulletml_state_pool::createPooledArray<Fxp>(count, dummy_cap);
         if (!p) return;
         for (uint16_t i = 0; i < count; ++i) {
             p[i] = src[i];
@@ -557,10 +1155,10 @@ private:
         has_dir_ = false;
     }
 
-    double getDirection(BulletMLNode* dir_node, bool update_prev) {
+    Fxp getDirection(BulletMLNode* dir_node, bool update_prev) {
         if (!dir_node) return runner_->getAimDirection();
 
-        double dir = evalNodeValue(dir_node);
+        Fxp dir = evalNodeValue(dir_node);
         bool is_default = true;
 
         const BulletMLNode::Type type = dir_node->getType();
@@ -597,10 +1195,10 @@ private:
         return dir;
     }
 
-    double getSpeed(BulletMLNode* spd_node) {
+    Fxp getSpeed(BulletMLNode* spd_node) {
         if (!spd_node) return runner_->getDefaultSpeed();
 
-        double spd = evalNodeValue(spd_node);
+        Fxp spd = evalNodeValue(spd_node);
         const BulletMLNode::Type type = spd_node->getType();
         if (type != BulletMLNode::type_none) {
             if (type == BulletMLNode::type_relative) {
@@ -630,30 +1228,30 @@ private:
         has_spd_ = true;
     }
 
-    static double linearValue(const LinearChange& lc, int turn) {
-        return lc.first + lc.gradient * static_cast<double>(turn - lc.start_turn);
+    static Fxp linearValue(const LinearChange& lc, int turn) {
+        return lc.first + lc.gradient * Fxp::Convert(turn - lc.start_turn);
     }
 
     static void setLinear(LinearChange& lc, bool& active,
                           int start_turn, int end_turn,
-                          double first, double last) {
+                          Fxp first, Fxp last) {
         lc.start_turn = start_turn;
         lc.end_turn = end_turn;
         lc.first = first;
         lc.last = last;
         if (end_turn != start_turn) {
-            lc.gradient = (last - first) / static_cast<double>(end_turn - start_turn);
+            lc.gradient = (last - first) / Fxp::Convert(end_turn - start_turn);
         } else {
             lc.gradient = 0.0;
         }
         active = true;
     }
 
-    static double absd(double v) {
+    static Fxp absd(Fxp v) {
         return (v < 0.0) ? -v : v;
     }
 
-    void calcChangeDirection(double direction, int term, bool seq) {
+    void calcChangeDirection(Fxp direction, int term, bool seq) {
         const int now = runner_->getTurn();
         if (term <= 0) {
             runner_->doChangeDirection(direction);
@@ -662,22 +1260,22 @@ private:
         }
 
         const int final_turn = now + term;
-        const double first = runner_->getBulletDirection();
+        const Fxp first = runner_->getBulletDirection();
 
         if (seq) {
             setLinear(change_dir_, change_dir_active_, now, final_turn,
-                      first, first + direction * static_cast<double>(term));
+                      first, first + direction * Fxp::Convert(term));
             return;
         }
 
-        const double d1 = direction - first;
-        const double d2 = (d1 > 0.0) ? (d1 - 360.0) : (d1 + 360.0);
-        const double d = (absd(d1) < absd(d2)) ? d1 : d2;
+        const Fxp d1 = direction - first;
+        const Fxp d2 = (d1 > 0.0) ? (d1 - 360.0) : (d1 + 360.0);
+        const Fxp d = (absd(d1) < absd(d2)) ? d1 : d2;
 
         setLinear(change_dir_, change_dir_active_, now, final_turn, first, first + d);
     }
 
-    void calcChangeSpeed(double speed, int term) {
+    void calcChangeSpeed(Fxp speed, int term) {
         const int now = runner_->getTurn();
         if (term <= 0) {
             runner_->doChangeSpeed(speed);
@@ -688,7 +1286,7 @@ private:
                   runner_->getBulletSpeed(), speed);
     }
 
-    void calcAccelX(double value, int term, BulletMLNode::Type type) {
+    void calcAccelX(Fxp value, int term, BulletMLNode::Type type) {
         const int now = runner_->getTurn();
         if (term <= 0) {
             runner_->doAccelX(value);
@@ -696,10 +1294,10 @@ private:
             return;
         }
 
-        const double first = runner_->getBulletSpeedX();
-        double last = value;
+        const Fxp first = runner_->getBulletSpeedX();
+        Fxp last = value;
         if (type == BulletMLNode::type_sequence) {
-            last = first + value * static_cast<double>(term);
+            last = first + value * Fxp::Convert(term);
         } else if (type == BulletMLNode::type_relative) {
             last = first + value;
         }
@@ -707,7 +1305,7 @@ private:
         setLinear(accel_x_, accel_x_active_, now, now + term, first, last);
     }
 
-    void calcAccelY(double value, int term, BulletMLNode::Type type) {
+    void calcAccelY(Fxp value, int term, BulletMLNode::Type type) {
         const int now = runner_->getTurn();
         if (term <= 0) {
             runner_->doAccelY(value);
@@ -715,10 +1313,10 @@ private:
             return;
         }
 
-        const double first = runner_->getBulletSpeedY();
-        double last = value;
+        const Fxp first = runner_->getBulletSpeedY();
+        Fxp last = value;
         if (type == BulletMLNode::type_sequence) {
-            last = first + value * static_cast<double>(term);
+            last = first + value * Fxp::Convert(term);
         } else if (type == BulletMLNode::type_relative) {
             last = first + value;
         }
@@ -766,7 +1364,7 @@ private:
         }
     }
 
-    double* collectRefParameters(BulletMLNode* ref_node, uint16_t& out_count) {
+    Fxp* collectRefParameters(BulletMLNode* ref_node, uint16_t& out_count) {
         out_count = 0;
         if (!ref_node) return nullptr;
 
@@ -774,7 +1372,8 @@ private:
         if (param_nodes == 0) return nullptr;
 
         const uint16_t total = static_cast<uint16_t>(param_nodes + 1);
-        double* out = lwnew double[total];
+        uint16_t dummy_cap = 0;
+        Fxp* out = bulletml_state_pool::createPooledArray<Fxp>(total, dummy_cap);
         if (!out) return nullptr;
 
         out[0] = 0.0;  // 1-based parameters
@@ -821,7 +1420,7 @@ private:
                     return;
                 }
 
-                BulletMLNode** acts = lwnew BulletMLNode*[total];
+                BulletMLNode** acts = createBulletMlStateNodeArray(total);
                 if (!acts) return;
 
                 uint16_t w = 0;
@@ -835,9 +1434,9 @@ private:
                     if (c && c->getNameAsName() == BulletMLNode::actionRef) acts[w++] = c;
                 }
 
-                BulletMLState* st = lwnew BulletMLState(parser_, acts, total, params_, param_count_);
+                BulletMLState* st = createBulletMlState(parser_, acts, total, params_, param_count_);
                 if (!st) {
-                    delete[] acts;
+                    destroyBulletMlStateNodeArray(acts, total);
                     SRL::Logger::LogWarning("[BML-RUNNER] Failed to allocate child state for bullet actions=%u", total);
                     return;
                 }
@@ -853,21 +1452,35 @@ private:
                 BulletMLNode* bullet = findChild(node, BulletMLNode::bullet);
                 if (!bullet) bullet = findChild(node, BulletMLNode::bulletRef);
                 if (bullet) {
-                    pushNodeTask(bullet);
+                    if (!pushNodeTask(bullet)) {
+                        end_ = true;
+                    }
                 }
                 return;
             }
 
             case BulletMLNode::action: {
                 const uint32_t child_count = node->getChildCount();
+                setExpansionContext(name, 0, child_count, child_count);
+                if (child_count >= 512 || (task_capacity_ > task_count_ && (task_capacity_ - task_count_) < child_count)) {
+                    SRL::Logger::LogWarning(
+                        "[BML-RUNNER] action fanout children=%u pending=%u cap=%u turn=%d",
+                        static_cast<unsigned>(child_count),
+                        static_cast<unsigned>(task_count_),
+                        static_cast<unsigned>(task_capacity_),
+                        runner_ ? runner_->getTurn() : -1);
+                }
                 for (int i = static_cast<int>(child_count) - 1; i >= 0; --i) {
-                    pushNodeTask(node->getChild(static_cast<uint32_t>(i)));
+                    if (!pushNodeTask(node->getChild(static_cast<uint32_t>(i)))) {
+                        end_ = true;
+                        return;
+                    }
                 }
                 return;
             }
 
             case BulletMLNode::wait: {
-                int frame = static_cast<int>(evalNodeValue(node));
+                int frame = evalNodeValue(node).As<int>();
                 if (frame < 0) frame = 0;
                 wait_until_turn_ = runner_->getTurn() + frame;
                 return;
@@ -879,11 +1492,22 @@ private:
                 if (!action) action = findChild(node, BulletMLNode::actionRef);
                 if (!times || !action) return;
 
-                int times_num = static_cast<int>(evalNodeValue(times));
+                int times_num = evalNodeValue(times).As<int>();
                 if (times_num <= 0) return;
 
-                pushRepeatTask(action, times_num - 1);
-                pushNodeTask(action);
+                setExpansionContext(name, 0, 2, static_cast<uint32_t>(times_num));
+                if (times_num >= 512) {
+                    SRL::Logger::LogWarning(
+                        "[BML-RUNNER] repeat fanout times=%d pending=%u cap=%u turn=%d",
+                        times_num,
+                        static_cast<unsigned>(task_count_),
+                        static_cast<unsigned>(task_capacity_),
+                        runner_ ? runner_->getTurn() : -1);
+                }
+
+                if (!pushRepeatTask(action, times_num - 1) || !pushNodeTask(action)) {
+                    end_ = true;
+                }
                 return;
             }
 
@@ -906,19 +1530,50 @@ private:
                     return;
                 }
 
-                uint16_t new_count = 0;
-                double* new_params = collectRefParameters(node, new_count);
+                setExpansionContext(name, id, target->getChildCount(), target->getChildCount());
+                if (target->getChildCount() >= 256) {
+                    SRL::Logger::LogWarning(
+                        "[BML-RUNNER] ref fanout name=%u id=%u target_children=%u pending=%u cap=%u turn=%d",
+                        static_cast<unsigned>(name),
+                        static_cast<unsigned>(id),
+                        static_cast<unsigned>(target->getChildCount()),
+                        static_cast<unsigned>(task_count_),
+                        static_cast<unsigned>(task_capacity_),
+                        runner_ ? runner_->getTurn() : -1);
+                }
 
-                if (!pushPopParamsTask(params_, param_count_, owns_params_)) {
-                    delete[] new_params;
+                uint16_t new_count = 0;
+                Fxp* new_params = collectRefParameters(node, new_count);
+
+                Fxp* saved_params = params_;
+                uint16_t saved_count = param_count_;
+                bool saved_owns = owns_params_;
+
+                if (!pushPopParamsTask(saved_params, saved_count, saved_owns)) {
+                    if (new_params) {
+                        bulletml_state_pool::recyclePooledArray(new_params, bulletml_state_pool::getBucketedCapacity(new_count));
+                    }
                     SRL::Logger::LogWarning("[BML-RUNNER] Failed to push param restore task for ref id=%u", id);
+                    end_ = true;
                     return;
                 }
 
                 params_ = new_params;
                 param_count_ = new_count;
                 owns_params_ = (new_params != nullptr);
-                pushNodeTask(target);
+
+                if (!pushNodeTask(target)) {
+                    if (task_count_ > 0 && tasks_[task_count_ - 1].type == TASK_POP_PARAMS) {
+                        --task_count_;
+                    }
+                    if (owns_params_) {
+                        bulletml_state_pool::recyclePooledArray(params_, bulletml_state_pool::getBucketedCapacity(param_count_));
+                    }
+                    params_ = saved_params;
+                    param_count_ = saved_count;
+                    owns_params_ = saved_owns;
+                    end_ = true;
+                }
                 return;
             }
 
@@ -927,11 +1582,11 @@ private:
                 BulletMLNode* dir_node = findChild(node, BulletMLNode::direction);
                 if (!term || !dir_node) return;
 
-                int t = static_cast<int>(evalNodeValue(term));
+                int t = evalNodeValue(term).As<int>();
                 if (t < 0) t = 0;
                 const BulletMLNode::Type type = dir_node->getType();
 
-                double d;
+                Fxp d;
                 if (type != BulletMLNode::type_sequence) d = getDirection(dir_node, false);
                 else d = evalNodeValue(dir_node);
                 calcChangeDirection(d, t, type == BulletMLNode::type_sequence);
@@ -943,13 +1598,13 @@ private:
                 BulletMLNode* spd_node = findChild(node, BulletMLNode::speed);
                 if (!term || !spd_node) return;
 
-                int t = static_cast<int>(evalNodeValue(term));
+                int t = evalNodeValue(term).As<int>();
                 if (t < 0) t = 0;
                 const BulletMLNode::Type type = spd_node->getType();
 
-                double s;
+                Fxp s;
                 if (type != BulletMLNode::type_sequence) s = getSpeed(spd_node);
-                else s = evalNodeValue(spd_node) * static_cast<double>(t) + runner_->getBulletSpeed();
+                else s = evalNodeValue(spd_node) * Fxp::Convert(t) + runner_->getBulletSpeed();
 
                 calcChangeSpeed(s, t);
                 return;
@@ -958,7 +1613,7 @@ private:
             case BulletMLNode::accel: {
                 BulletMLNode* term = findChild(node, BulletMLNode::term);
                 if (!term) return;
-                int t = static_cast<int>(evalNodeValue(term));
+                int t = evalNodeValue(term).As<int>();
                 if (t < 0) t = 0;
 
                 BulletMLNode* h = findChild(node, BulletMLNode::horizontal);
@@ -976,6 +1631,7 @@ private:
 
             case BulletMLNode::vanish:
                 runner_->doVanish();
+                end_ = true; // as PC (act_ = 0): a vanished bullet runs no more commands
                 return;
 
             default:
@@ -990,14 +1646,11 @@ private:
     bool end_;
     int wait_until_turn_;
 
-    BulletMLNode** nodes_;
-    uint16_t node_count_;
-
     Task* tasks_;
     uint16_t task_count_;
     uint16_t task_capacity_;
 
-    double* params_;
+    Fxp* params_;
     uint16_t param_count_;
     bool owns_params_;
 
@@ -1014,17 +1667,147 @@ private:
     bool has_dir_;
     bool has_prev_spd_;
     bool has_prev_dir_;
-    double spd_;
-    double dir_;
-    double prev_spd_;
-    double prev_dir_;
+    Fxp spd_;
+    Fxp dir_;
+    Fxp prev_spd_;
+    Fxp prev_dir_;
+
+    uint8_t expand_name_;
+    uint32_t expand_ref_id_;
+    uint32_t expand_fanout_;
+    uint32_t expand_child_count_;
+    // Shared across every instance (not per-object) so this genuinely caps
+    // total log volume for the game session, matching the sParameterCopyLogs
+    // / sPoolExhaustedLogs pattern used elsewhere for the same purpose. A
+    // per-instance counter here would reset to 0 on every pattern-loop
+    // restart (i.e. constantly), defeating the "log only the first few
+    // times" intent entirely.
+    static inline uint16_t capacity_fail_logs_ = 0;
+    uint16_t peak_task_count_;  // Track peak utilization for telemetry
 
     BulletMLRunnerImpl(const BulletMLRunnerImpl&);
     BulletMLRunnerImpl& operator=(const BulletMLRunnerImpl&);
 };
 
+// Pool for BulletMLRunnerImpl objects and the BulletMLRunnerImpl* arrays that
+// point at them. Every FoeCommand recreation (every bullet-pattern loop
+// restart) used to allocate/free these raw via lwnew/delete, unpooled -
+// unlike BulletMLState/task-buffers/FoeCommand, which all went through a
+// startup-preallocated free-list. That raw churn progressively fragmented
+// the LWRAM heap over a long play session, causing lwnew to get slower and
+// slower - the confirmed root cause of the observed FPS collapse. This pool
+// closes that gap using the same free-list technique as the sibling pools,
+// and reuses bulletml_state_pool::StatePoolState's startup-only-allocation
+// flags so one master switch still governs every BulletML allocation site.
+namespace bulletml_runner_impl_pool {
+struct FreeNode {
+    FreeNode* next;
+};
+struct PoolState {
+    static inline FreeNode* freeList = nullptr;
+    static inline std::size_t cachedCount = 0;
+};
+}
+
+inline BulletMLRunnerImpl* createPooledBulletMlRunnerImpl(BulletMLState* state, BulletMLRunner* runner) {
+    using bulletml_runner_impl_pool::FreeNode;
+    using bulletml_runner_impl_pool::PoolState;
+
+    if (PoolState::freeList) {
+        FreeNode* node = PoolState::freeList;
+        PoolState::freeList = node->next;
+        if (PoolState::cachedCount > 0) {
+            PoolState::cachedCount--;
+        }
+        return new (node) BulletMLRunnerImpl(state, runner);
+    }
+
+    if (bulletml_state_pool::StatePoolState::startupOnlyAllocation &&
+        !bulletml_state_pool::StatePoolState::startupPreallocationPhase) {
+        return nullptr;
+    }
+
+    return allocBulletMlObject<BulletMLRunnerImpl>("runner.impl", state, runner);
+}
+
+inline void destroyPooledBulletMlRunnerImpl(BulletMLRunnerImpl*& impl) {
+    using bulletml_runner_impl_pool::FreeNode;
+    using bulletml_runner_impl_pool::PoolState;
+
+    if (!impl) {
+        return;
+    }
+    impl->~BulletMLRunnerImpl();
+    FreeNode* node = reinterpret_cast<FreeNode*>(impl);
+    node->next = PoolState::freeList;
+    PoolState::freeList = node;
+    PoolState::cachedCount++;
+    impl = nullptr;
+}
+
+// Pre-allocates a guaranteed pool of BulletMLRunnerImpl storage at startup.
+// A null state/runner pair makes the constructor a safe, fully-inert no-op
+// (end_=true immediately, no tasks/params touched), so its memory can be
+// reclaimed straight back onto the free list - mirrors how
+// preallocateBulletMlStatePools() preallocates BulletMLState the same way.
+inline bool preallocateBulletMlRunnerImplPool(uint16_t count) {
+    using bulletml_runner_impl_pool::FreeNode;
+    using bulletml_runner_impl_pool::PoolState;
+
+    for (uint16_t i = 0; i < count; ++i) {
+        BulletMLRunnerImpl* obj = allocBulletMlObject<BulletMLRunnerImpl>("runner.impl.prealloc", nullptr, nullptr);
+        if (!obj) {
+            return false;
+        }
+        obj->~BulletMLRunnerImpl();
+        FreeNode* node = reinterpret_cast<FreeNode*>(obj);
+        node->next = PoolState::freeList;
+        PoolState::freeList = node;
+        PoolState::cachedCount++;
+    }
+    return true;
+}
+
+// Pre-allocates the BulletMLRunnerImpl* array-pool buckets (same bucketed
+// capacities 4,8,...,32 as the BulletMLNode*/Fxp* array pools in
+// bulletmlstate.hpp). impls_ is almost always capacity 1 (a single top-level
+// action), so counts should be heavily weighted toward bucket 0.
+inline bool preallocateBulletMlRunnerImplArrayPool(const uint16_t* counts) {
+    for (uint16_t bucketIndex = 0; bucketIndex < 8u; ++bucketIndex) {
+        const uint16_t capacity = static_cast<uint16_t>((bucketIndex + 1u) * 4u);
+        const uint16_t n = counts ? counts[bucketIndex] : 0u;
+        for (uint16_t i = 0; i < n; ++i) {
+            BulletMLRunnerImpl** ptr = createBulletMlRuntimeArray<BulletMLRunnerImpl*>(capacity);
+            if (!ptr) {
+                return false;
+            }
+            auto* node = reinterpret_cast<bulletml_state_pool::ArrayFreeNode<BulletMLRunnerImpl*>*>(ptr);
+            node->next = bulletml_state_pool::ArrayPoolState<BulletMLRunnerImpl*>::freeLists[bucketIndex];
+            bulletml_state_pool::ArrayPoolState<BulletMLRunnerImpl*>::freeLists[bucketIndex] = node;
+            bulletml_state_pool::ArrayPoolState<BulletMLRunnerImpl*>::cachedCounts[bucketIndex]++;
+        }
+    }
+    return true;
+}
+
+inline std::size_t getBulletMlRunnerImplCachedCount() {
+    return bulletml_runner_impl_pool::PoolState::cachedCount;
+}
+
+inline void releaseBulletMlRunnerImplPool() {
+    using bulletml_runner_impl_pool::FreeNode;
+    using bulletml_runner_impl_pool::PoolState;
+
+    while (PoolState::freeList) {
+        FreeNode* node = PoolState::freeList;
+        PoolState::freeList = node->next;
+        freeBulletMlRuntimeRaw(node, sizeof(BulletMLRunnerImpl), false);
+    }
+    PoolState::cachedCount = 0;
+}
+
 inline BulletMLRunner::BulletMLRunner(BulletMLParserBLB* parser)
-    : parser_(parser), state_(nullptr), impls_(nullptr), impl_count_(0) {
+    : parser_(parser), state_(nullptr), impls_(nullptr), impl_count_(0), impl_capacity_(0) {
     if (!parser_) return;
 
     uint32_t top_count_u32 = 0;
@@ -1032,40 +1815,48 @@ inline BulletMLRunner::BulletMLRunner(BulletMLParserBLB* parser)
     if (!top_actions || top_count_u32 == 0) return;
 
     uint16_t top_count = (top_count_u32 > 65535U) ? 65535U : static_cast<uint16_t>(top_count_u32);
-    impls_ = lwnew BulletMLRunnerImpl*[top_count];
+    uint16_t impls_capacity = 0;
+    impls_ = bulletml_state_pool::createPooledArray<BulletMLRunnerImpl*>(top_count, impls_capacity);
     if (!impls_) return;
+    impl_capacity_ = impls_capacity;
 
     for (uint16_t i = 0; i < top_count; ++i) impls_[i] = nullptr;
 
     for (uint16_t i = 0; i < top_count; ++i) {
-        BulletMLNode** nodes = lwnew BulletMLNode*[1];
+        BulletMLNode** nodes = createBulletMlStateNodeArray(1);
         if (!nodes) break;
         nodes[0] = top_actions[i];
 
-        BulletMLState* st = lwnew BulletMLState(parser_, nodes, 1, nullptr, 0);
+        BulletMLState* st = createBulletMlState(parser_, nodes, 1, nullptr, 0);
         if (!st) {
-            delete[] nodes;
+            destroyBulletMlStateNodeArray(nodes, 1);
             break;
         }
 
-        BulletMLRunnerImpl* impl = lwnew BulletMLRunnerImpl(st, this);
-        if (!impl) break;
+        BulletMLRunnerImpl* impl = createPooledBulletMlRunnerImpl(st, this);
+        if (!impl) {
+            destroyBulletMlState(st);
+            break;
+        }
 
         impls_[impl_count_++] = impl;
     }
 }
 
 inline BulletMLRunner::BulletMLRunner(BulletMLState* state)
-    : parser_(nullptr), state_(state), impls_(nullptr), impl_count_(0) {
+    : parser_(nullptr), state_(state), impls_(nullptr), impl_count_(0), impl_capacity_(0) {
     if (!state_) return;
 
     parser_ = state_->getParser();
-    impls_ = lwnew BulletMLRunnerImpl*[1];
+    uint16_t impls_capacity = 0;
+    impls_ = bulletml_state_pool::createPooledArray<BulletMLRunnerImpl*>(1, impls_capacity);
     if (!impls_) return;
+    impl_capacity_ = impls_capacity;
 
-    impls_[0] = lwnew BulletMLRunnerImpl(state_, this);
+    impls_[0] = createPooledBulletMlRunnerImpl(state_, this);
     if (!impls_[0]) {
-        delete[] impls_;
+        destroyBulletMlState(state_);
+        bulletml_state_pool::recyclePooledArray(impls_, impl_capacity_);
         impls_ = nullptr;
         return;
     }
@@ -1076,14 +1867,13 @@ inline BulletMLRunner::BulletMLRunner(BulletMLState* state)
 
 inline BulletMLRunner::~BulletMLRunner() {
     for (uint16_t i = 0; i < impl_count_; ++i) {
-        delete impls_[i];
-        impls_[i] = nullptr;
+        destroyPooledBulletMlRunnerImpl(impls_[i]);
     }
-    delete[] impls_;
-    impls_ = nullptr;
+    bulletml_state_pool::recyclePooledArray(impls_, impl_capacity_);
     impl_count_ = 0;
+    impl_capacity_ = 0;
 
-    delete state_;
+    destroyBulletMlState(state_);
     state_ = nullptr;
 }
 

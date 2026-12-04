@@ -495,9 +495,12 @@ namespace SRL::Ponesound
 				// Load driver
 				LoadDriver(mode);
 				sdrvTickEnabled = false;
-				SRL::Core::OnVblank += SdrvVblankRq;
-                // Set default volumes
-                SetMasterVolume(15);
+				// SdrvVblankRq is NOT registered via OnVblank: the Event<> vector
+				// can be corrupted if vblank fires during PCM loading.
+				// The main loop calls soundTick() -> Driver::Tick() after each
+				// SRL::Core::Synchronize() instead.
+				// Set default volumes
+				SetMasterVolume(15);
 				CD::SetVolume(15);
 			}
 
@@ -979,6 +982,17 @@ namespace SRL::Ponesound
                 CDC_PLY_PMODE(&ply) = CDC_PM_DFL | (loop ? 0xf : 0); // 0xf = infinite repetitions
 
                 CDC_CdPlay(&ply);
+				CdcStat cst{};
+				const int32_t e = CDC_GetPeriStat(&cst);
+				SRL::Logger::LogInfo("[CDC] Play req from=%d to=%d loop=%d e=%d st=0x%02x fl=0x%02x tno=%u fad=%d",
+					(int32_t)fromTrack,
+					(int32_t)toTrack,
+					(int32_t)loop,
+					e,
+					(uint32_t)cst.status,
+					(uint32_t)cst.report.flgrep,
+					(uint32_t)cst.report.tno,
+					(int32_t)cst.report.fad);
 				// Enable periodic CDC status logging for next 10 vblanks
 				cdMonitorTicks = 10;
 			}
@@ -998,6 +1012,14 @@ namespace SRL::Ponesound
 				CdcPos poswk;
 				poswk.ptype = CDC_PTYPE_DFL;
 				CDC_CdSeek(&poswk);
+				CdcStat cst{};
+				const int32_t e = CDC_GetPeriStat(&cst);
+				SRL::Logger::LogInfo("[CDC] Stop req e=%d st=0x%02x fl=0x%02x tno=%u fad=%d",
+					e,
+					(uint32_t)cst.status,
+					(uint32_t)cst.report.flgrep,
+					(uint32_t)cst.report.tno,
+					(int32_t)cst.report.fad);
 			}
 		};
 	};

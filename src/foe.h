@@ -9,13 +9,12 @@
  *
  * @version $Revision: 1.2 $
  */
-#ifndef FOE_H_
-#define FOE_H_
+#pragma once
+
+class FoeCommand;  // Forward declaration to avoid circular includes
 
 #include "bulletml_binary/bulletmlparser_blb.hpp"
-#include "foecommand.h"
 #include "barragemanager.h"
-
 #include "vector.h"
 
 #define FOE 0
@@ -27,7 +26,7 @@ struct foe {
   Vector pos, vel, ppos, spos, mv;
   int d, spd;
   FoeCommand *cmd;
-  double rank;
+  Fxp rank;
   int spc;
   int type;
   int shield;
@@ -43,12 +42,59 @@ typedef struct foe Foe;
 
 extern int foeCnt, enNum[];
 
-Foe* addFoe(int x, int y, double rank, int d, int spd, int typek, int shield, 
+/**
+ * @brief Allocates and initialises a foe or bullet entity.
+ * @param x       Initial X position.
+ * @param y       Initial Y position.
+ * @param rank    BulletML rank value for the entity.
+ * @param d       Initial direction index.
+ * @param spd     Initial speed.
+ * @param typek   Entity type identifier.
+ * @param shield  Hit points or shield value.
+ * @param parser  BulletML parser used to drive the foe behaviour.
+ * @return Pointer to the created foe instance, or nullptr on failure.
+ */
+Foe* addFoe(int x, int y, Fxp rank, int d, int spd, int typek, int shield, 
       BulletMLParserBLB *parser);
-Foe* addFoeBossActiveBullet(int x, int y, double rank, 
+
+/**
+ * @brief Creates a boss-active bullet entity.
+ * @param x      Initial X position.
+ * @param y      Initial Y position.
+ * @param rank   BulletML rank value for the entity.
+ * @param d      Initial direction index.
+ * @param spd    Initial speed.
+ * @param state  BulletML parser/state driving the bullet.
+ * @return Pointer to the created foe instance, or nullptr on failure.
+ */
+Foe* addFoeBossActiveBullet(int x, int y, Fxp rank, 
           int d, int spd, BulletMLParserBLB *state);
-void addFoeActiveBullet(Vector *pos, double rank, 
+
+/**
+ * @brief Creates an active bullet using the current BulletML state.
+ * @param pos    Spawn position.
+ * @param rank   BulletML rank value for the entity.
+ * @param d      Initial direction index.
+ * @param spd    Initial speed.
+ * @param color  Bullet color index.
+ * @param state  Current BulletML state.
+ */
+void addFoeActiveBullet(Vector *pos, Fxp rank, 
 			int d, int spd, int color, BulletMLState *state);
-void addFoeNormalBullet(Vector *pos, double rank, int d, int spd, int color);
+
+/**
+ * @brief Creates a normal enemy bullet.
+ * @param pos    Spawn position.
+ * @param rank   BulletML rank value for the entity.
+ * @param d      Initial direction index.
+ * @param spd    Initial speed.
+ * @param color  Bullet color index.
+ */
+void addFoeNormalBullet(Vector *pos, Fxp rank, int d, int spd, int color);
+
+/**
+ * @brief Removes a foe entity from the active list.
+ * @param fe Foe instance to remove.
+ */
 void removeFoe(Foe *fe);
-#endif
+

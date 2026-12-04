@@ -6,12 +6,63 @@ This directory contains utility tools for the Noiz2sa Saturn port.
 
 - `run_mednafen.sh`: Launches Mednafen with the default image `BuildDrop/noiz2sa.cue`
 - `run_kronos.sh`: Launches Kronos with `QT_QPA_PLATFORM="xcb"` and `BuildDrop/noiz2sa.cue`
+- `run_on_saturn.bat`: Polyglot script to launch on Saturn hardware via USBGamers (requires SRL_INSTALL_ROOT)
+
+## Emulator Campaign Logging
+
+When running the SH2 campaign scripts on an emulator, keep `SRL_LOG_OUTPUT=EMULATOR` enabled so the test harness can see runtime traces and completion markers in the emulator log.
+
+## USBGamers Campaign Preflight
+
+Before running campaign scripts with `--emulator USBGamers`, use this recovery/probe sequence:
+
+```bash
+# Power-cycle Saturn first (manual or PSU controller)
+usbreset "FT245R USB FIFO"
+sleep 2
+ftx -c
+```
+
+If `ftx -c` reports `device not found`, do not start campaign scripts yet. Repeat power-cycle + reset until probe succeeds.
+
+Campaign scripts support PSU-assisted preflight directly:
+
+```bash
+bash Tests/test_campaign.sh --emulator USBGamers --psu-ip 192.168.1.106 --strict
+```
+
+Supported scripts:
+- `Tests/test_campaign.sh`
+- `Tests/test_background_campaign.sh`
+- `Tests/test_bulletml_campaign.sh`
+- `Tests/test_factory_campaign.sh`
+
+## Hardware Full Test Policy
+
+Use `tools/test_hardware_full.sh` for real Saturn HW_DEBUG validation with PSU power-cycle, upload, and runtime monitoring.
+
+Default campaign policy is stability-first:
+- `REQUIRE_HEARTBEAT=0` (default): missing or stale heartbeat is warn-only
+- init and alloc checks still determine pass/fail verdict
+
+Strict diagnostic policy is still available:
+
+```bash
+REQUIRE_HEARTBEAT=1 TIMEOUT=300 GAMEPLAY_MONITOR_SECONDS=10 ./tools/test_hardware_full.sh saturnpsu.local
+```
+
+Recommended stability run:
+
+```bash
+TIMEOUT=300 GAMEPLAY_MONITOR_SECONDS=10 ./tools/test_hardware_full.sh saturnpsu.local
+```
 
 Usage:
 
 ```bash
 ./tools/run_mednafen.sh
 ./tools/run_kronos.sh
+./tools/run_on_saturn.bat
 ```
 
 ## BulletML Converter
@@ -84,7 +135,7 @@ The script is executable and can be run directly:
 
 ### File Format
 
-See [`BINARY_FORMAT.md`](BINARY_FORMAT.md) for complete binary format specification.
+See [`../doc/BINARY_FORMAT.md`](../doc/BINARY_FORMAT.md) for complete binary format specification.
 
 ### Requirements
 
@@ -119,3 +170,33 @@ To use binary BulletML files in your Saturn port:
 4. Load patterns from binary files
 
 See `../doc/BINARY_PARSER_README.md` for C++ integration details.
+
+## Performance Drop Report
+
+The `perf_drop_report.py` script parses runtime timing lines (`[PERF_US]` and `[BLIT_US]`) and highlights where FPS drops happen.
+
+### What It Reports
+
+- FPS summary: average, p50, p90, p99
+- Frame time summary (`total_us`): average, p50, p90, p99
+- Drop detection using thresholds (`fps < X` or `total_us > Y`)
+- Worst spikes with context windows around each drop
+- BLIT hotspots (layer/line/panel DMA costs)
+
+### Usage
+
+```bash
+# Default input path: Tests/uts.log
+python3 tools/perf_drop_report.py
+
+# Explicit log path
+python3 tools/perf_drop_report.py Tests/uts.log
+
+# Custom drop thresholds and context window
+python3 tools/perf_drop_report.py Tests/uts.log --fps-threshold 20 --total-threshold 50000 --window 30 --top 10
+```
+
+### Notes
+
+- The script expects runtime logs that include `[PERF_US]` and/or `[BLIT_US]` lines.
+- If no `[PERF_US]` entries are found, run a profiling build/run where these debug logs are enabled.

@@ -10,13 +10,26 @@
  * @version $Revision: 1.2 $
  */
 
+#pragma once
+
+#include <srl.hpp>
+
+using SRL::Math::Types::Fxp;
+
+/** @brief Initialises the barrage manager. */
 void initBarragemanager();
+/** @brief Releases barrage-manager resources. */
 void closeBarragemanager();
-void initBarrages(int seed, float startLevel, float li);
-void setBarrages(float level, int bm, int midMode);
-void addBullets();
+/** @brief Initialises barrage patterns for the supplied seed and level. */
+void initBarrages(int seed, Fxp startLevel, Fxp li);
+/** @brief Selects the active barrages for a stage/mid-stage state. */
+void setBarrages(Fxp level, int bm, int midMode);
+/** @brief Spawns regular bullets for the current barrage state. */
+void addBullets(bool allowSpawn = true);
+/** @brief Spawns boss bullets for the current barrage state. */
 void addBossBullet();
-void bossDestroied();
+/** @brief Backward-compatible alias for bossDestroyed(). */
+void bossDestroyed();
 
 extern int scene;
 extern int endless, insane;

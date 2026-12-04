@@ -21,10 +21,9 @@ cmake --build build    # This builds ELF, ISO, and audio automatically!
 ```
 
 **Output files created:**
-- `build/noiz2sa.elf` - Compiled game executable
-- `build/cd.iso` - ISO 9660 image (if xorrisofs available)
-- `build/cd.bin` & `build/cd.cue` - BIN/CUE format (if iso2raw available)
-- `build/cd.bin` - Updated with audio tracks (if sox available)
+- `BuildDrop/noiz2sa.elf` - Compiled game executable
+- `BuildDrop/noiz2sa.iso` - ISO 9660 image (if xorrisofs available)
+- `BuildDrop/noiz2sa.bin` & `BuildDrop/noiz2sa.cue` - BIN/CUE format (if iso2raw available)
 
 ## Build Targets
 
@@ -42,7 +41,7 @@ cmake --build build --target cd-iso
   - Linux: `apt-get install xorriso`
   - macOS: `brew install xorriso`
 
-**Output:** `build/cd.iso`
+**Output:** `BuildDrop/noiz2sa.iso`
 
 ### `cd-bin-cue` - Manually Convert ISO to BIN/CUE Format
 Re-generates BIN/CUE format without rebuilding.
@@ -58,8 +57,8 @@ cmake --build build --target cd-bin-cue
   - macOS: Build from source
 
 **Output:** 
-- `build/cd.bin` (CD image data)
-- `build/cd.cue` (Cue sheet with track information)
+- `BuildDrop/noiz2sa.bin` (CD image data)
+- `BuildDrop/noiz2sa.cue` (Cue sheet with track information)
 
 ### `cd-audio` - Manually Add Audio Tracks
 Re-processes and adds audio tracks without full rebuild.
@@ -91,12 +90,11 @@ cmake --build build
 ```
 
 This automatically creates:
-- `build/noiz2sa.elf` - Compiled game executable
-- `build/cd/data/0.bin` - Game binary (extracted from ELF)
-- `build/cd/data/ABS.TXT`, `BIB.TXT`, `CPY.TXT` - Required metadata files
-- `build/cd.iso` - ISO image (if xorrisofs available)
-- `build/cd.bin` & `build/cd.cue` - BIN/CUE format (if iso2raw available later)
-- Audio tracks in `build/cd.bin` (if sox available)
+- `BuildDrop/noiz2sa.elf` - Compiled game executable
+- Build directory `cd/data/` with assets (internal)
+- `BuildDrop/noiz2sa.iso` - ISO image (if xorrisofs available)
+- `BuildDrop/noiz2sa.bin` & `BuildDrop/noiz2sa.cue` - BIN/CUE format (if iso2raw available later)
+- Audio tracks appended to `BuildDrop/noiz2sa.bin` (if sox available)
 
 ### What Happens During Build
 
@@ -111,17 +109,17 @@ This automatically creates:
 
 3. **ISO Generation (POST_BUILD, if xorrisofs available)**
    - Runs `generate_iso.sh` automatically
-   - Creates `build/cd.iso` with all assets
+   - Creates `BuildDrop/noiz2sa.iso` with all assets
 
 4. **BIN/CUE Conversion (POST_BUILD, if iso2raw available)**
    - Runs `generate_bin_cue.sh` automatically
-   - Creates `build/cd.bin` and `build/cd.cue`
+   - Creates `BuildDrop/noiz2sa.bin` and `BuildDrop/noiz2sa.cue`
    - Converts ISO to emulator-compatible format
 
 5. **Audio Integration (POST_BUILD, if sox available)**
    - Runs `add_audio_tracks.sh` automatically
-   - Appends audio tracks to `build/cd.bin`
-   - Updates `build/cd.cue` with track indices
+   - Appends audio tracks to `BuildDrop/noiz2sa.bin`
+   - Updates `BuildDrop/noiz2sa.cue` with track indices
 
 ### Manual Regeneration
 
@@ -140,12 +138,12 @@ cmake --build build --target cd-audio
 
 ### Step-by-Step Build (Legacy)
 
-If you want to see each step, you can run the generated scripts manually:
+If you want to see each step, you can run the generated scripts manually from the build directory:
 
 ```bash
 cd build
-bash generate_iso.sh         # Creates cd.iso
-bash generate_bin_cue.sh     # Creates cd.bin and cd.cue
+bash generate_iso.sh         # Creates BuildDrop/noiz2sa.iso
+bash generate_bin_cue.sh     # Creates BuildDrop/noiz2sa.bin and .cue
 bash add_audio_tracks.sh     # Appends audio and updates cue
 ```
 
@@ -198,3 +196,62 @@ If not found, the build will warn but not fail (ISO generation will fail at runt
 ## Emulator Usage
 
 ### Mednafen
+```bash
+mednafen BuildDrop/noiz2sa.cue
+```
+
+### Yabause
+1. Load `BuildDrop/noiz2sa.cue` as CD image
+2. Boot the emulator
+
+### SSF
+Use `BuildDrop/noiz2sa.bin` + `BuildDrop/noiz2sa.cue` (both files must be in same directory)
+
+## Troubleshooting
+
+### "xorrisofs not found"
+Install with: `apt-get install xorriso` (Linux) or `brew install xorriso` (macOS)
+
+### "iso2raw not found"
+- Linux/macOS: Build from https://github.com/gianlucarenzi/iso2raw
+- Windows: Download precompiled binary
+- Set PATH or specify full path in CMake
+
+### "sox not found"
+Install with: `apt-get install sox libsox-fmt-all` (Linux) or `brew install sox` (macOS)
+
+### Audio files not converting
+- Check that `noiz2sa_share/music/` directory exists
+- Verify audio file permissions and formats
+- Run `sox` manually to test: `sox input.mp3 -r 44100 -b 16 -e signed output.wav`
+- Check build log for error messages
+
+### Sector alignment errors
+- Ensure audio files are properly converted to PCM WAV format
+- sox should handle this automatically, but verify with: `file output.wav`
+- Error typically means audio wasn't padded to 2352-byte multiple
+
+## CMakeLists.txt Configuration
+
+Key variables in CMakeLists.txt:
+
+```cmake
+set(BUILD_ISO "${CMAKE_BINARY_DIR}/cd.iso")       # ISO output path
+set(BUILD_BIN "${CMAKE_BINARY_DIR}/cd.bin")       # BIN output path
+set(BUILD_CUE "${CMAKE_BINARY_DIR}/cd.cue")       # CUE output path
+set(MUSIC_DIR "${CMAKE_SOURCE_DIR}/noiz2sa_share/music")  # Audio directory
+set(ASSETS_DIR "${CMAKE_BINARY_DIR}/cd/data")     # Game assets directory
+```
+
+Override MUSIC_DIR if audio is in a different location:
+```bash
+cmake -B build -DMUSIC_DIR=/path/to/audio
+```
+
+## Additional Resources
+
+- [Sega Saturn CD Specification](https://en.wikipedia.org/wiki/Sega_Saturn#Technical_specifications)
+- [xorrisofs Documentation](https://www.gnu.org/software/xorriso/man_1_xorrisofs.html)
+- [iso2raw GitHub](https://github.com/gianlucarenzi/iso2raw)
+- [sox Documentation](http://sox.sourceforge.net/)
+- [CUE Sheet Format](https://en.wikipedia.org/wiki/Cue_sheet_(computing))

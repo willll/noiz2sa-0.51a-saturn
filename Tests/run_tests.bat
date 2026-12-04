@@ -38,8 +38,32 @@
 
   trap cleanup EXIT
 
+  prepare_mednafen_test_files() {
+    local mednafen_base="${MEDNAFEN_BASE_DIR:-/opt/saturn/mednafen}"
+    local pgconfig_dir="$mednafen_base/pgconfig"
+    local cheats_dir="$mednafen_base/cheats"
+    local cue_base
+
+    cue_base="$(basename "$cue_path" .cue)"
+
+    mkdir -p "$pgconfig_dir" "$cheats_dir"
+
+    : > "$mednafen_base/ss.cfg"
+    : > "$pgconfig_dir/${cue_base}.ss.cfg"
+    : > "$cheats_dir/ss.cht"
+
+    # Do not create an SBI placeholder: an empty SBI is treated as malformed
+    # patch data by Mednafen and causes startup failure.
+  }
+
   if [ "$1" = "mednafen" ]; then
-    command="mednafen -sound 0 -ss.cart debug -force_module ss $cue_path"
+    prepare_mednafen_test_files
+    # stdbuf -oL forces line buffering: mednafen's stdout is a pipe here (not a
+    # tty), so glibc defaults to full buffering, which can leave the
+    # ***UT_END*** completion marker sitting in mednafen's internal buffer
+    # until process exit - the polling loop below would never see it in time
+    # and would time out even though the test actually passed.
+    command="stdbuf -oL mednafen -sound 0 -ss.cart debug -force_module ss $cue_path"
   elif [ "$1" = "kronos" ]; then
     command="kronos -a -ns -i $cue_path"
   elif [ "$1" = "USBGamers" ]; then
@@ -54,7 +78,8 @@
     exit 1
   fi
 
-  log="${UT_LOG_FILE:-uts.log}"
+  log="${UT_LOG_FILE:-logs/uts.log}"
+  mkdir -p "$(dirname "$log")"
   match="***UT_END***"
 
   echo "Test command: $command"

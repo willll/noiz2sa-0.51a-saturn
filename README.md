@@ -6,7 +6,7 @@ Sega Saturn-focused port and modernization of Kenta Cho's abstract shoot-em-up *
 
 This repository contains the Saturn build of Noiz2sa with platform integrations for:
 
-- SDL and SDL_mixer Saturn submodules
+- SDL and SDL_mixer Saturn integration
 - SaturnRingLib integration
 - BulletML-based barrage pattern system
 - CMake-based cross-build flow for Saturn toolchains
@@ -18,11 +18,43 @@ Recent maintenance in this fork includes:
 - XML-to-binary conversion tooling in `tools/`
 - Complete SaturnRingLib CMake integration with shared.mk feature parity
 
+The Saturn title screen uses sprite-based title glyphs loaded from the original title image assets (`TITLE*.TGA`), following the layout conventions used by the Windows 0.52 release and the GP32 codebase.
+
+### Historical Context
+
+Noiz2sa is one of Kenta Cho's early ABA Games freeware shooters, first released for Windows in 2002 and listed on the official ABA Games page as version 0.52. Contemporary descriptions characterize it as an abstract top-down shooter focused on dense projectile patterns, precision movement with a slowdown key, and score optimization through chained green-star collection rather than weapon-upgrade progression. Community-maintained game catalogs also record later ports to additional platforms.
+
+Sources:
+
+- [Official Noiz2sa page (ABA Games)](https://www.asahi-net.or.jp/~cs8k-cyu/windows/noiz2sa_e.html)
+- [ABA Games catalog](https://www.asahi-net.or.jp/~cs8k-cyu/)
+- [MobyGames: Noiz2sa](https://www.mobygames.com/game/noiz2sa)
+
+### Sega Saturn Controls
+
+- D-Pad: Move ship (in game), navigate stage select (title)
+- A or B: Fire (in game), confirm/start stage (title)
+- L or R: Slow down the ship (hold)
+- X / Y: Sound-effect volume down / up (not saved)
+- Z: Background boards filled or outlines only (not saved)
+- START: Pause / resume during gameplay
+
+Notes:
+
+- Pause is toggled with START only while in-game.
+- The legacy PC controls listed later in this README are kept for historical reference.
+
 ## Building
 
 The build system uses `/opt/saturn/CMake/sega_saturn.cmake` for toolchain configuration.
 
 ### Quick Start
+
+Prerequisites on PATH for the default full CD image flow:
+
+- `IPMaker` (from Saturn toolchain)
+- `xorrisofs` (package: `xorriso`)
+- `iso2raw` (from SaturnRingLib tool setup)
 
 ```bash
 # Configure (toolchain auto-loaded)
@@ -33,31 +65,175 @@ cmake --build build
 ```
 
 **Build Outputs:**
-- `build/noiz2sa.elf` - Main executable
-- `build/cd/data/0.bin` - Saturn binary format (auto-generated)
-- `build/cd/data/` - Asset directory with required metadata files
-- `build/cd/music/` - Music asset directory
+- `BuildDrop/noiz2sa.elf` - Main executable
+- `BuildDrop/noiz2sa.bin` - Saturn binary format (CD image)
+- `cd/data/IP.BIN` - CD metadata and system information
+- `BuildDrop/noiz2sa.cue` - CUE sheet for CD emulators
 
 ### Create ISO Image
 
-```bash
-# Enable ISO creation
-cp postbuild.cmake.example postbuild.cmake
+ISO images are generated automatically during the build if `xorrisofs` is available:
 
-# Rebuild
+```bash
+# Ensure you have xorrisofs installed
+apt-get install xorriso  # (Linux)
+brew install xorriso     # (macOS)
+
+# Build normally - ISO generation happens automatically
+cmake -B build
 cmake --build build
 
-# Outputs: build/noiz2sa.iso and build/noiz2sa.cue
+# Outputs: BuildDrop/noiz2sa.iso, BuildDrop/noiz2sa.cue, etc.
 ```
+
+See [doc/CD_GENERATION_GUIDE.md](doc/CD_GENERATION_GUIDE.md) for complete details.
 
 ### Documentation
 
-- [BUILD_GUIDE.md](BUILD_GUIDE.md) - Complete build instructions and configuration options
-- [BUILD_SYSTEM_SUMMARY.md](BUILD_SYSTEM_SUMMARY.md) - SaturnRingLib and build system integration summary
+- [doc/BUILD_GUIDE.md](doc/BUILD_GUIDE.md) - Complete build instructions and configuration options
+- [doc/HW_DEBUG_GUIDE.md](doc/HW_DEBUG_GUIDE.md) - Hardware debug mode for real Saturn testing with development cartridges
+- [doc/BUILD_SYSTEM_SUMMARY.md](doc/BUILD_SYSTEM_SUMMARY.md) - SaturnRingLib and build system integration summary
 - [doc/BINARY_PARSER_README.md](doc/BINARY_PARSER_README.md) - BulletML binary parser integration guide
 - [doc/BINARY_FORMAT.md](doc/BINARY_FORMAT.md) - BulletML binary format specification
 
+## Testing
+
+This project includes both host-native and Saturn SH2/emulator-backed tests.
+
+### Run All Registered CTest Suites
+
+```bash
+cmake -B build
+cmake --build build
+cd build
+ctest -V
+```
+
+### Run Specific CTest Suites
+
+```bash
+# SH2 collision campaign (emulator-backed)
+ctest -R sh2_collision_campaign -V
+
+# SH2 background animation campaign (emulator-backed)
+ctest -R sh2_background_animation_campaign -V
+
+# SH2 factory campaign (emulator-backed)
+ctest -R sh2_factory_campaign -V
+
+# Native BulletML parity test
+ctest -R bulletml_parity_test -V
+
+# Native BulletML latch recovery test
+ctest -R bulletml_latch_recovery_test -V
+
+# Native hi-score persistence test
+ctest -R hiscore_persistence_test -V
+
+# Recursive XML parser test (python)
+ctest -R bulletml_all_xml_recursive_test -V
+```
+
+### Run Campaign Scripts Directly
+
+```bash
+# Collision campaign
+bash Tests/test_campaign.sh --emulator mednafen --strict
+
+# Collision campaign on USBGamers with PSU-assisted power-cycle preflight
+bash Tests/test_campaign.sh --emulator USBGamers --psu-ip saturnpsu.local --strict
+
+# Background campaign
+bash Tests/test_background_campaign.sh --emulator mednafen --strict
+
+# BulletML SH2 campaign
+bash Tests/test_bulletml_campaign.sh --emulator mednafen --strict
+
+# Factory SH2 campaign
+bash Tests/test_factory_campaign.sh --emulator mednafen --strict
+```
+
+Supported emulator argument values for campaign scripts:
+
+- `mednafen` (default)
+- `kronos`
+- `USBGamers`
+
+Notes:
+
+- Emulator-backed campaign scripts reconfigure CMake with `SRL_LOG_OUTPUT=EMULATOR` before building so runtime traces and UT completion markers are visible in the emulator log.
+- `ctest -V` does not currently register a dedicated SH2 BulletML campaign entry. Use `Tests/test_bulletml_campaign.sh` directly.
+- The SH2 BulletML campaign is currently built with `BULLETML_SKIP_CD_TESTS` (CD-file-dependent manifest parity test is skipped in campaign runs).
+- For real hardware (`USBGamers`), the campaign scripts now run a required preflight before upload. Use `--psu-ip` to include automatic PSU power-cycle:
+
+```bash
+# Manual power-cycle preflight
+bash Tests/test_campaign.sh --emulator USBGamers --strict
+
+# PSU-assisted preflight (recommended for hardware automation)
+bash Tests/test_campaign.sh --emulator USBGamers --psu-ip saturnpsu.local --strict
+```
+
+- If preflight reports `device not found`, campaign run is aborted before upload. Repeat power-cycle + `usbreset` and retry.
+
+Additional test implementation details and historical status are documented in:
+
+- [Tests/BULLETML_PARITY_TEST_README.md](Tests/BULLETML_PARITY_TEST_README.md)
+
+## Hardware Testing
+
+For testing on real Sega Saturn hardware with development cartridges (USBGamers) and optional remote power control:
+
+```bash
+# Build in HW_DEBUG mode (no CD assets, embedded patterns)
+cmake -B build_hw_debug -DHW_DEBUG=ON
+cmake --build build_hw_debug
+
+# Upload to Saturn hardware
+./tools/run_on_saturn.bat
+```
+
+See [doc/HW_DEBUG_GUIDE.md](doc/HW_DEBUG_GUIDE.md) for complete instructions, including optional ESP-SaturnPSU_Control device integration for automated hardware control via REST API.
+
+### CPU Profiler Build
+
+The `profiler` preset builds the normal game with SaturnRingLib's CPU profiler (`srl_profiler.hpp`). Functions in the gameplay hot path (`foe.cc`, `foecommand.cc`, `barragemanager.cc`, `screen.cpp`, `background.cpp`) are timed on both SH-2s, and a report is streamed over the DevCart every 60 frames. Time spent in files that aren't instrumented counts toward the instrumented function that called them.
+
+```bash
+cmake --preset profiler
+cmake --build --preset profiler
+
+# On the rig: start the DevCart relay, record, then read the result
+ftx -g 1234 &
+python3 $SRL_INSTALL_ROOT/tools/scripts/srl_prof_capture.py capture.bin --seconds 30
+python3 $SRL_INSTALL_ROOT/tools/scripts/srl_prof.py BuildDrop/noiz2sa.elf capture.bin
+# Frame timeline for ui.perfetto.dev
+python3 $SRL_INSTALL_ROOT/tools/scripts/srl_prof.py BuildDrop/noiz2sa.elf capture.bin --format perfetto -o trace.json
+```
+
+- Read the capture with the same `BuildDrop/noiz2sa.elf` that recorded it. Every preset writes to `BuildDrop/`, so rebuilding another preset replaces it.
+- `-DSRL_PROFILER_SAMPLE_HZ=16000` adds a PC sampler that also sees SGL and other code built without hooks. Its interrupt time is charged to whatever it interrupts, so leave it off when timing functions exactly.
+- `-DSRL_PROFILER_REPORT_FRAMES=0` turns streaming off; read the tables with GDB instead (`DEBUG=ON`, then `srl-prof-dump` from SRL's `tools/scripts/srl_prof.gdb`).
+- Choose which files to time with `-DSRL_PROFILE_SOURCES="src/foe.cc;src/screen.cpp"`. Empty means all game sources, but that costs about 120 KB more HWRAM and doesn't fit beside the game.
+- Cost with the preset: about 108 KB of HWRAM (41 KB of tables plus profiler code compiled into every file) and 32 KB of LWRAM, and every instrumented call gets slower. Use the numbers to compare functions with each other, not as real frame times. Shrink the tables with `-DSRL_CUSTOM_CCFLAGS="-DSRL_PROFILER_MAX_FUNCS=256 -DSRL_PROFILER_MAX_ARCS=512"`.
+- Because of that HWRAM cost, the 150 KB smoke lookup table no longer fits, so this build always draws smoke the fallback way. `smokeScreen()` times from it don't match the real game.
+- Known issue (2026-10-30): under mednafen, streaming reports crash the game about 46 s after boot, inside `SRL::Core::VblankHandling()`. With `-DSRL_PROFILER_REPORT_FRAMES=0` it runs normally. It hasn't been tried on hardware yet.
+
+## Development Environment
+
+Recommended external tooling used in this project workflow:
+
+- [Saturn-SDK-GCC-SH2](https://github.com/willll/Saturn-SDK-GCC-SH2): GCC SH-2 toolchain for Sega Saturn development.
+- [saturn-docker](https://github.com/willll/saturn-docker): Containerized build environment for reproducible Saturn builds.
+- [ftx](https://github.com/willll/ftx): Development cartridge interface/tooling for upload and debug workflows.
+- [ESP-SaturnPSU_Control](https://github.com/willll/ESP-SaturnPSU_Control): Hardware power-control integration used for real-Saturn automated testing.
+
+- [Jump to Upstream / Legacy Readme](#sym:Upstream)
+
+<a id="sym:Upstream"></a>
 ## Upstream / Legacy Readme
+
+Upstream (original author site): http://www.asahi-net.or.jp/~cs8k-cyu/
 
 The original README content from the classic PC release is preserved below for historical reference.
 
