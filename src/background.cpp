@@ -25,21 +25,30 @@
 static Board board[BOARD_MAX];
 static void *backgroundLayerVram = nullptr;
 static int backgroundLayerVramSize = 0;
-static uint16_t *backgroundBuffer = nullptr;
-static bool backgroundUploadLogged = false;
 static bool sBgOutlineOnly = false; // boards drawn as outlines, no fill
 static constexpr int BACKGROUND_BITMAP_WIDTH = 512;
 static constexpr int BACKGROUND_BITMAP_HEIGHT = 256;
 static constexpr int BACKGROUND_SCREEN_X = (SCREEN_WIDTH - LAYER_WIDTH) / 2;
 
+// Double buffer inside the NBG0 bitmap, so the slave draws straight into VRAM with
+// no copy: window 0 sits behind the playfield, window 1 just right of the visible
+// area. Showing window 1 scrolls NBG0 by the gap; the rest of the line stays black.
+static constexpr int kBgWindowX[2] = {BACKGROUND_SCREEN_X, SCREEN_WIDTH};
+static_assert(kBgWindowX[1] + LAYER_WIDTH <= BACKGROUND_BITMAP_WIDTH, "background window 1 must fit in the NBG0 bitmap");
+static_assert(SCREEN_WIDTH + (kBgWindowX[1] - kBgWindowX[0]) - BACKGROUND_BITMAP_WIDTH <= kBgWindowX[0],
+              "while window 1 is shown, the line wrapping round the bitmap must not reach window 0");
+static int sBgFront = 0; ///< window NBG0 shows
+
 static int bdIdx;
 static int boardMx, boardMy;
 static int boardRepx, boardRepy;
 static int boardRepXn, boardRepYn;
-// Start a new background bitmap at most every this many move ticks.
-static constexpr uint32_t kBgRenderDivisor = 6u;
 
-static constexpr uint16_t BACKGROUND_BASE_COLOR = 0xffff;
+// NBG0 is an 8-bit bitmap with its own palette: each pixel is one of these indices.
+static constexpr uint8_t kBgPixelOutside = 0; ///< black, beside the playfield
+static constexpr uint8_t kBgPixelBase = 1;
+static constexpr uint8_t kBgPixelFill = 2;    ///< color[1]
+static constexpr uint8_t kBgPixelBorder = 3;  ///< color[3]
 static constexpr uint32_t BACKGROUND_HASH_OFFSET = 2166136261u;
 static constexpr uint32_t BACKGROUND_HASH_PRIME = 16777619u;
 
@@ -49,13 +58,30 @@ static inline uint32_t hashBackgroundByte(uint32_t hash, uint8_t value)
   return (hash ^ value) * BACKGROUND_HASH_PRIME;
 }
 
-/** @brief Writes a solid horizontal span into the background buffer. */
-static void fillBackgroundSpan(uint16_t *dst, int count, uint16_t color)
+/** @brief Writes a solid horizontal span of 8-bit pixels, four per 32-bit store. */
+static void fillBackgroundSpan(uint8_t *dst, int count, uint8_t pixel)
 {
-  for (int i = 0; i < count; i++)
+  while (count > 0 && ((uintptr_t)dst & 3u) != 0u)
   {
-    dst[i] = color;
+    *dst++ = pixel;
+    count--;
   }
+  const uint32_t quad = pixel * 0x01010101u;
+  uint32_t *dst32 = (uint32_t *)dst;
+  uint32_t *const end32 = dst32 + (count >> 2);
+  while (dst32 + 4 <= end32)
+  {
+    dst32[0] = quad;
+    dst32[1] = quad;
+    dst32[2] = quad;
+    dst32[3] = quad;
+    dst32 += 4;
+  }
+  while (dst32 < end32)
+    *dst32++ = quad;
+  dst = (uint8_t *)dst32;
+  for (count &= 3; count > 0; count--)
+    *dst++ = pixel;
 }
 
 /** @brief One board rectangle, already clipped to the screen. */
@@ -63,8 +89,8 @@ struct BackgroundRect
 {
   int16_t x, y, width, height;
 };
-// Every board repeated boardRepXn x boardRepYn times; no stage repeats more than 4x4.
-static constexpr int kMaxBackgroundRects = BOARD_MAX * 16;
+// Largest background: 53 boards repeated 4x4 = 848 rectangles.
+static constexpr int kMaxBackgroundRects = 1024;
 
 /** @brief Clips one board rectangle to the screen; false if nothing is left to draw. */
 static bool clipBackgroundRect(int centerX, int centerY, int width, int height, BackgroundRect *out)
@@ -141,111 +167,161 @@ static int collectBackgroundRects(
   return count;
 }
 
-/** @brief Renders rows [y0, y1) of the background bitmap from collected rectangles.
- *  outlineOnly leaves board insides empty, so boards underneath stay visible. */
-static void renderBackgroundRectRows(const BackgroundRect *rects, int count, uint16_t *dst, int y0, int y1,
-                                     bool outlineOnly)
-{
-  for (int i = y0 * LAYER_WIDTH; i < y1 * LAYER_WIDTH; i++)
-  {
-    dst[i] = BACKGROUND_BASE_COLOR;
-  }
+// Row renderer state, in HWRAM (stores to LWRAM cost ~21 cycles, HWRAM ~8, VRAM ~13).
+// A row only differs from the one above where a rectangle starts, ends, or passes
+// its top or bottom border, so every other row reuses the previous one.
+static BackgroundRect sBgRects[kMaxBackgroundRects];
+static int sBgRectCount = 0;
+static int16_t sBgStartHead[LAYER_HEIGHT];        ///< first rectangle starting on this row, -1 none
+static int16_t sBgNext[kMaxBackgroundRects];      ///< next rectangle starting on the same row
+static uint8_t sBgRowEvent[LAYER_HEIGHT];         ///< row differs from the row above
+static int16_t sBgActive[2][kMaxBackgroundRects]; ///< rectangles covering the row, in drawing order
+static int sBgActiveSel = 0;
+static int sBgActiveCount = 0;
+alignas(4) static uint8_t sBgRow[LAYER_WIDTH];
+static_assert(LAYER_WIDTH % 16 == 0, "rows are copied four words at a time");
 
-  const uint16_t fillColor = (uint16_t)color[1];
-  const uint16_t borderColor = (uint16_t)color[3];
-  for (int r = 0; r < count; r++)
+/** @brief Collects the visible rectangles and indexes them by row for the row renderer. */
+static void prepareBackgroundRects(const Board *srcBoard, int srcBoardRepx, int srcBoardRepy,
+                                   int srcBoardRepXn, int srcBoardRepYn)
+{
+  sBgRectCount = collectBackgroundRects(srcBoard, srcBoardRepx, srcBoardRepy, srcBoardRepXn, srcBoardRepYn, sBgRects);
+  for (int y = 0; y < LAYER_HEIGHT; y++)
   {
-    const BackgroundRect &rc = rects[r];
-    const int top = rc.y;
-    const int bottom = rc.y + rc.height - 1;
-    const int firstRow = (top > y0) ? top : y0;
-    const int lastRow = (bottom < y1 - 1) ? bottom : y1 - 1;
-    for (int row = firstRow; row <= lastRow; row++)
+    sBgStartHead[y] = -1;
+    sBgRowEvent[y] = 0;
+  }
+  // Backwards, so each row's chain lists its rectangles in drawing order.
+  for (int i = sBgRectCount - 1; i >= 0; i--)
+  {
+    const int top = sBgRects[i].y;
+    const int bottom = top + sBgRects[i].height - 1; // height >= 2 after clipping
+    sBgNext[i] = sBgStartHead[top];
+    sBgStartHead[top] = (int16_t)i;
+    sBgRowEvent[top] = 1;
+    sBgRowEvent[top + 1] = 1; // top border row -> inside rows
+    sBgRowEvent[bottom] = 1;
+    if (bottom + 1 < LAYER_HEIGHT)
+      sBgRowEvent[bottom + 1] = 1;
+  }
+  sBgRowEvent[0] = 1;
+  sBgActiveCount = 0;
+}
+
+/** @brief Updates the rectangles covering row y and draws the row into sBgRow.
+ *  outlineOnly leaves board insides empty, so boards underneath stay visible. */
+static void buildBackgroundRow(int y, bool outlineOnly)
+{
+  // Merge the still-open rectangles with those starting here; both lists are in drawing order.
+  const int16_t *in = sBgActive[sBgActiveSel];
+  int16_t *out = sBgActive[sBgActiveSel ^ 1];
+  int n = 0;
+  int a = 0;
+  int s = sBgStartHead[y];
+  while (a < sBgActiveCount || s >= 0)
+  {
+    int r;
+    if (s >= 0 && (a >= sBgActiveCount || s < in[a]))
     {
-      uint16_t *line = &(dst[rc.x + row * LAYER_WIDTH]);
-      if (row == top || row == bottom)
-      {
-        fillBackgroundSpan(line, rc.width, borderColor);
-      }
-      else
-      {
-        line[0] = borderColor;
-        if (!outlineOnly)
-          fillBackgroundSpan(line + 1, rc.width - 2, fillColor);
-        line[rc.width - 1] = borderColor;
-      }
+      r = s;
+      s = sBgNext[s];
+    }
+    else
+    {
+      r = in[a++];
+    }
+    if (sBgRects[r].y + sBgRects[r].height > y)
+      out[n++] = (int16_t)r;
+  }
+  sBgActiveSel ^= 1;
+  sBgActiveCount = n;
+
+  fillBackgroundSpan(sBgRow, LAYER_WIDTH, kBgPixelBase);
+  for (int i = 0; i < n; i++)
+  {
+    const BackgroundRect &rc = sBgRects[out[i]];
+    uint8_t *line = sBgRow + rc.x;
+    if (y == rc.y || y == rc.y + rc.height - 1)
+    {
+      fillBackgroundSpan(line, rc.width, kBgPixelBorder);
+    }
+    else
+    {
+      line[0] = kBgPixelBorder;
+      if (!outlineOnly)
+        fillBackgroundSpan(line + 1, rc.width - 2, kBgPixelFill);
+      line[rc.width - 1] = kBgPixelBorder;
     }
   }
 }
 
-// One list for both CPUs: the slave fills it at step 0 and draws the cycle's
-// bands from it; the master only renders after stopBackgroundPipeline(), when
-// the slave is idle. LWRAM (allocated with the bitmap buffer): 32KB, read once per band.
-static BackgroundRect *sBgRects = nullptr;
-static int sBgRectCount = 0;
-
-/** @brief Renders the full background bitmap from the current board set (master). */
-static void renderBackgroundBitmap(
-    const Board *srcBoard,
-    int srcBoardRepx,
-    int srcBoardRepy,
-    int srcBoardRepXn,
-    int srcBoardRepYn,
-    uint16_t *dst)
+/** @brief Draws rows [y0, y1) into a background window in VRAM, each pixel written once.
+ *  Rows must be drawn in order after prepareBackgroundRects(). */
+static void renderBackgroundRows(int window, int y0, int y1, bool outlineOnly)
 {
-  sBgRectCount = collectBackgroundRects(srcBoard, srcBoardRepx, srcBoardRepy, srcBoardRepXn, srcBoardRepYn, sBgRects);
-  renderBackgroundRectRows(sBgRects, sBgRectCount, dst, 0, LAYER_HEIGHT, sBgOutlineOnly);
-}
-
-/** @brief Copies a rendered background bitmap into the VDP2 bitmap container.
- *  Row by row: the source stride (LAYER_WIDTH) differs from the container
- *  stride (BACKGROUND_BITMAP_WIDTH). The SCU cannot read LWRAM, where the
- *  buffer lives (DMA_ScuMemCopy silently fell back to the master's CPU DMA with
- *  a wait per row, ~10ms of master time per upload), so the slave copies it. */
-static void copyBackgroundToVram(const uint16_t *src, void *vram)
-{
-  const uint8_t *srcRow = (const uint8_t *)src;
-  uint8_t *dstRow = (uint8_t *)vram + (BACKGROUND_SCREEN_X * (int)sizeof(uint16_t));
-  for (int row = 0; row < LAYER_HEIGHT; row++)
+  uint8_t *const windowBase = (uint8_t *)backgroundLayerVram + kBgWindowX[window];
+  for (int y = y0; y < y1; y++)
   {
-    memcpy(dstRow, srcRow, LAYER_WIDTH * sizeof(uint16_t));
-    srcRow += LAYER_WIDTH * sizeof(uint16_t);
-    dstRow += BACKGROUND_BITMAP_WIDTH * sizeof(uint16_t);
+    if (sBgRowEvent[y] != 0)
+      buildBackgroundRow(y, outlineOnly);
+    uint32_t *dst = (uint32_t *)(windowBase + y * BACKGROUND_BITMAP_WIDTH);
+    const uint32_t *src = (const uint32_t *)sBgRow;
+    for (int i = 0; i < LAYER_WIDTH / 4; i += 4)
+    {
+      dst[i] = src[i];
+      dst[i + 1] = src[i + 1];
+      dst[i + 2] = src[i + 2];
+      dst[i + 3] = src[i + 3];
+    }
   }
 }
 
-// SGL's slSynch() waits for the slave, so a slave task longer than the rest of
-// the frame stalls that frame: a whole render took ~60ms (mednafen, 2026-10-30)
-// and made every 6th frame last 4-5 VBlanks. The slave therefore renders one
-// band per tick, then copies the finished bitmap to VRAM in a last step.
-static constexpr int kBgBands = 8;
-static constexpr int kBgCopyStep = kBgBands;
+/** @brief Draws the whole background into a window (master; the slave must be idle). */
+static void renderBackgroundBitmap(int window)
+{
+  prepareBackgroundRects(board, boardRepx, boardRepy, boardRepXn, boardRepYn);
+  renderBackgroundRows(window, 0, LAYER_HEIGHT, sBgOutlineOnly);
+}
+
+/** @brief Makes NBG0 show a window; SGL applies the scroll at the next VBlank. */
+static void showBackgroundWindow(int window)
+{
+  sBgFront = window;
+  static SRL::Math::Types::Vector2D positions[2] = {
+      SRL::Math::Types::Vector2D(0.0, 0.0),
+      SRL::Math::Types::Vector2D((double)(kBgWindowX[1] - kBgWindowX[0]), 0.0)};
+  SRL::VDP2::NBG0::SetPosition(positions[window]);
+}
+
+// SGL's slSynch() waits for the slave, so each slave run must stay short: one run
+// collects the rectangles, then each run draws one band into the hidden window.
+// The collect run follows a flip, so the window being drawn is never on screen.
+static constexpr int kBgBands = 4;
+static constexpr int kBgCollectStep = 0; ///< steps 1..kBgBands draw band step-1
 static_assert(LAYER_HEIGHT % kBgBands == 0, "background bands must tile the layer");
 
 class BackgroundRenderTask : public SlaveTask
 {
 public:
-  /** @brief Captures the board state for the next render cycle. */
+  /** @brief Captures the board state for the next picture, drawn into window. */
   void Prepare(
       const Board *srcBoard,
       int srcBoardRepx,
       int srcBoardRepy,
       int srcBoardRepXn,
       int srcBoardRepYn,
-      uint16_t *dst,
-      void *vram)
+      int window)
   {
     memcpy(snapshotBoard, srcBoard, sizeof(snapshotBoard));
     snapshotBoardRepx = srcBoardRepx;
     snapshotBoardRepy = srcBoardRepy;
     snapshotBoardRepXn = srcBoardRepXn;
     snapshotBoardRepYn = srcBoardRepYn;
-    targetBuffer = dst;
-    targetVram = vram;
-    outlineOnly = sBgOutlineOnly; // per cycle, so all bands of one bitmap match
+    targetWindow = window;
+    outlineOnly = sBgOutlineOnly; // per picture, so all bands match
   }
 
-  /** @brief Selects what the next run does: a band index, kBgCopyStep, or -1 (none). */
+  /** @brief Selects what the next run does: kBgCollectStep or a band 1..kBgBands. */
   void SetStep(int nextStep)
   {
     step = nextStep;
@@ -259,22 +335,16 @@ protected:
     // snapshot and step between runs, so drop any stale cached copy first.
     purgeCpuCache();
 
-    if (targetBuffer != nullptr && step >= 0 && step < kBgBands)
+    if (step == kBgCollectStep)
     {
-      if (step == 0)
-      {
-        sBgRectCount = collectBackgroundRects(snapshotBoard, snapshotBoardRepx, snapshotBoardRepy,
-                                              snapshotBoardRepXn, snapshotBoardRepYn, sBgRects);
-      }
+      prepareBackgroundRects(snapshotBoard, snapshotBoardRepx, snapshotBoardRepy,
+                             snapshotBoardRepXn, snapshotBoardRepYn);
+    }
+    else if (step >= 1 && step <= kBgBands)
+    {
       const int bandRows = LAYER_HEIGHT / kBgBands;
-      renderBackgroundRectRows(sBgRects, sBgRectCount, targetBuffer, step * bandRows, (step + 1) * bandRows,
-                               outlineOnly);
+      renderBackgroundRows(targetWindow, (step - 1) * bandRows, step * bandRows, outlineOnly);
     }
-    else if (targetBuffer != nullptr && step == kBgCopyStep && targetVram != nullptr)
-    {
-      copyBackgroundToVram(targetBuffer, targetVram);
-    }
-
   }
 
 private:
@@ -283,38 +353,14 @@ private:
   int snapshotBoardRepy = 0;
   int snapshotBoardRepXn = 0;
   int snapshotBoardRepYn = 0;
-  uint16_t *targetBuffer = nullptr;
-  void *targetVram = nullptr;
-  int step = 0;
+  int targetWindow = 1;
+  int step = -1;
   bool outlineOnly = false;
 };
 
 static BackgroundRenderTask backgroundRenderTask;
-static int sBgStep = -1; ///< -1 idle, 0..kBgBands-1 render band, kBgCopyStep copy
+static int sBgStep = -1; ///< step of the run in flight
 static bool sBgTaskInFlight = false;
-static uint32_t sBgTicksSinceStart = 0;
-
-/** @brief Uploads a rendered background bitmap into VDP2 VRAM from the master. */
-static void uploadBackgroundBitmap(const uint16_t *src)
-{
-  if (backgroundLayerVram == nullptr || src == nullptr)
-  {
-    return;
-  }
-
-  copyBackgroundToVram(src, backgroundLayerVram);
-
-  if (!backgroundUploadLogged)
-  {
-    SRL::Logger::LogInfo(
-        "[BACKGROUND] First upload complete px0=0x%04x px1=0x%04x px2=0x%04x px3=0x%04x",
-        (unsigned int)src[0],
-        (unsigned int)src[1],
-        (unsigned int)src[2],
-        (unsigned int)src[3]);
-    backgroundUploadLogged = true;
-  }
-}
 
 /** @brief Allocates the VDP2 background layer if it is not already present. */
 static void ensureBackgroundLayer()
@@ -325,53 +371,39 @@ static void ensureBackgroundLayer()
   }
 
   SRL::Bitmap::BitmapInfo backgroundInfo(BACKGROUND_BITMAP_WIDTH, BACKGROUND_BITMAP_HEIGHT);
-  backgroundInfo.ColorMode = SRL::CRAM::TextureColorMode::RGB555;
+  backgroundInfo.ColorMode = SRL::CRAM::TextureColorMode::Paletted256;
   SRL::Math::Types::Vector2D backgroundPosition(0.0, 0.0);
 
-  backgroundLayerVram = SRL::VDP2::VRAM::Allocate(131072, 32, SRL::VDP2::VramBank::A1, 4);
-  if (backgroundLayerVram != nullptr)
-  {
-    void *secondBank = SRL::VDP2::VRAM::Allocate(131072, 32, SRL::VDP2::VramBank::B0, 4);
-    if (secondBank == nullptr)
-    {
-      backgroundLayerVram = nullptr;
-    }
-  }
-  backgroundLayerVramSize = 262144;
+  // 512x256 8-bit = one 128 KB bank, 2 VRAM access cycles.
+  backgroundLayerVramSize = BACKGROUND_BITMAP_WIDTH * BACKGROUND_BITMAP_HEIGHT;
+  backgroundLayerVram = SRL::VDP2::VRAM::Allocate(backgroundLayerVramSize, 32, SRL::VDP2::VramBank::A1, 2);
   if (backgroundLayerVram == nullptr)
   {
     SRL::Logger::LogFatal("[BACKGROUND] Failed to allocate VDP2 background layer");
     SRL::System::Exit(1);
   }
 
+  const int32_t paletteBank = SRL::CRAM::GetFreeBank(SRL::CRAM::TextureColorMode::Paletted256);
+  if (paletteBank < 0)
+  {
+    SRL::Logger::LogFatal("[BACKGROUND] No free CRAM bank for the background palette");
+    SRL::System::Exit(1);
+  }
+  SRL::CRAM::SetBankUsedState((uint16_t)paletteBank, SRL::CRAM::TextureColorMode::Paletted256, true);
+  SRL::VDP2::NBG0::TilePalette = SRL::CRAM::Palette(SRL::CRAM::TextureColorMode::Paletted256, (uint16_t)paletteBank);
+  static SRL::Types::HighColor paletteColors[4] = {
+      SRL::Types::HighColor(0, 0, 0),         // kBgPixelOutside
+      SRL::Types::HighColor((uint16_t)0xffff), // kBgPixelBase
+      color[1],                                // kBgPixelFill
+      color[3]};                               // kBgPixelBorder
+  SRL::VDP2::NBG0::TilePalette.Load(paletteColors, 4);
+
   SRL::Logger::LogInfo(
-      "[BACKGROUND] NBG0 VRAM addr=%p size=%d mode=RGB555 container=%dx%d",
+      "[BACKGROUND] NBG0 VRAM addr=%p size=%d mode=8-bit container=%dx%d",
       backgroundLayerVram,
       backgroundLayerVramSize,
       BACKGROUND_BITMAP_WIDTH,
       BACKGROUND_BITMAP_HEIGHT);
-
-  // CPU-side render buffer: LWRAM, since HWRAM is too tight for 76KB.
-  SRL::Logger::LogInfo("[BACKGROUND] HWRAM free before bg buffers: %lu LWRAM free: %lu",
-                       (unsigned long)SRL::Memory::HighWorkRam::GetFreeSpace(),
-                       (unsigned long)SRL::Memory::LowWorkRam::GetFreeSpace());
-  backgroundBuffer = allocateLowWorkRamItems<uint16_t>(LAYER_WIDTH * LAYER_HEIGHT);
-  if (backgroundBuffer == nullptr)
-  {
-    SRL::Logger::LogFatal("[BACKGROUND] Failed to allocate CPU background buffer (LWRAM free=%lu)",
-                          (unsigned long)SRL::Memory::LowWorkRam::GetFreeSpace());
-    SRL::System::Exit(1);
-  }
-  memset(backgroundBuffer, 0, LAYER_WIDTH * LAYER_HEIGHT * sizeof(uint16_t));
-  sBgRects = allocateLowWorkRamItems<BackgroundRect>(kMaxBackgroundRects);
-  if (sBgRects == nullptr)
-  {
-    SRL::Logger::LogFatal("[BACKGROUND] Failed to allocate background rect list (LWRAM free=%lu)",
-                          (unsigned long)SRL::Memory::LowWorkRam::GetFreeSpace());
-    SRL::System::Exit(1);
-  }
-  SRL::Logger::LogInfo("[BACKGROUND] bg buffers allocated OK: LWRAM free now %lu",
-                       (unsigned long)SRL::Memory::LowWorkRam::GetFreeSpace());
 
   SRL::VDP2::NBG0::SetCellAddress(backgroundLayerVram, backgroundLayerVramSize);
   SRL::VDP2::VRAM::Blank(backgroundLayerVram, backgroundLayerVramSize);
@@ -380,50 +412,44 @@ static void ensureBackgroundLayer()
   SRL::VDP2::NBG0::TransparentDisable();
   SRL::VDP2::NBG0::SetPriority(SRL::VDP2::Priority::Layer2);
   SRL::VDP2::NBG0::ScrollEnable();
-  SRL::Logger::LogInfo("[BACKGROUND] NBG0 enabled priority=2 transparent=off base=0x%04x", (unsigned int)BACKGROUND_BASE_COLOR);
+  SRL::Logger::LogInfo("[BACKGROUND] NBG0 enabled priority=2 transparent=off palette bank=%d", (int)paletteBank);
 }
 
-/** @brief Dispatches one slave run per tick: at most one short background step. */
+/** @brief Dispatches one slave run per frame; never waits for the slave. */
 static void stepBackgroundPipeline()
 {
   ensureBackgroundLayer();
 
-  if (backgroundBuffer == nullptr)
-  {
-    return;
-  }
-
-  sBgTicksSinceStart++;
-  int nextStep = -1;
+  int nextStep = kBgCollectStep;
   if (sBgTaskInFlight)
   {
     if (!backgroundRenderTask.IsDone())
     {
-      return; // never wait: the slave is still on the previous run
+      return; // the slave is still on the previous run
     }
     sBgTaskInFlight = false;
-    if (sBgStep >= 0 && sBgStep < kBgCopyStep)
+    if (sBgStep == kBgBands)
+    {
+      showBackgroundWindow(sBgFront ^ 1); // finished picture
+    }
+    else
     {
       nextStep = sBgStep + 1;
     }
   }
 
-  if (nextStep < 0 && sBgTicksSinceStart >= kBgRenderDivisor)
+  if (nextStep == kBgCollectStep)
   {
-    backgroundRenderTask.Prepare(board, boardRepx, boardRepy, boardRepXn, boardRepYn,
-                                 backgroundBuffer, backgroundLayerVram);
-    sBgTicksSinceStart = 0;
-    nextStep = 0;
+    backgroundRenderTask.Prepare(board, boardRepx, boardRepy, boardRepXn, boardRepYn, sBgFront ^ 1);
   }
-
   sBgStep = nextStep;
   backgroundRenderTask.SetStep(sBgStep);
   SRL::Slave::ExecuteOnSlave(backgroundRenderTask);
   sBgTaskInFlight = true;
 }
 
-/** @brief Waits for any slave step and restarts the pipeline, so the master can
- *  use the buffer; a later step would otherwise draw the old snapshot over it. */
+/** @brief Waits for any slave run and restarts the pipeline, so the master can use
+ *  the shared renderer state. */
 static void stopBackgroundPipeline()
 {
   if (sBgTaskInFlight)
@@ -440,15 +466,9 @@ static void stopBackgroundPipeline()
 static void refreshBackgroundBitmap()
 {
   ensureBackgroundLayer();
-
-  if (backgroundBuffer == nullptr)
-  {
-    return;
-  }
-
   stopBackgroundPipeline();
-  renderBackgroundBitmap(board, boardRepx, boardRepy, boardRepXn, boardRepYn, backgroundBuffer);
-  uploadBackgroundBitmap(backgroundBuffer);
+  renderBackgroundBitmap(sBgFront ^ 1);
+  showBackgroundWindow(sBgFront ^ 1);
 }
 
 /** @brief Initialises the background system. */
@@ -665,25 +685,19 @@ void drawBackground()
 /** @brief Returns a hash of the current background bitmap for debugging. */
 unsigned int getBackgroundDebugBitmapHash()
 {
-  ensureBackgroundLayer();
-
-  if (backgroundBuffer == nullptr)
-  {
-    return 0u;
-  }
-
-  // Render current board state synchronously so the hash reflects the latest
-  // board positions regardless of the slave pipeline's progress.
-  stopBackgroundPipeline();
-  renderBackgroundBitmap(board, boardRepx, boardRepy, boardRepXn, boardRepYn, backgroundBuffer);
+  // Render the current board state now, regardless of the slave pipeline's progress.
+  refreshBackgroundBitmap();
 
   uint32_t hash = BACKGROUND_HASH_OFFSET;
-  const uint16_t *pixels = backgroundBuffer;
-  for (int i = 0; i < LAYER_WIDTH * LAYER_HEIGHT; i++)
+  // Uncached: the slave also writes this VRAM.
+  const uintptr_t windowBase = ((uintptr_t)backgroundLayerVram | 0x20000000u) + kBgWindowX[sBgFront];
+  for (int y = 0; y < LAYER_HEIGHT; y++)
   {
-    const uint16_t value = pixels[i];
-    hash = hashBackgroundByte(hash, (uint8_t)(value & 0xff));
-    hash = hashBackgroundByte(hash, (uint8_t)((value >> 8) & 0xff));
+    const volatile uint8_t *row = (const volatile uint8_t *)(windowBase + y * BACKGROUND_BITMAP_WIDTH);
+    for (int x = 0; x < LAYER_WIDTH; x++)
+    {
+      hash = hashBackgroundByte(hash, row[x]);
+    }
   }
 
   return hash;
