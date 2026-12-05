@@ -17,6 +17,7 @@
 
 #include "noiz2sa.h"
 #include "screen.h"
+#include "clrtbl.h"
 #include "letterrender.h"
 #include "attractmanager.h"
 #include "bonus.h"
@@ -188,8 +189,8 @@ void drawScore()
   sLastScoreDrawMs = nowMs;
   dsc = score;
   clearLPanel();
-  drawNum(score, 118 / SCREEN_DIVISOR, 24 / SCREEN_DIVISOR, 28, 16 * 1 - 12, 16 * 1 - 3);
-  drawNum(bonusScore, 24 / SCREEN_DIVISOR, 14 / SCREEN_DIVISOR, 16, 16 * 1 - 12, 16 * 1 - 3);
+  drawNum(score, 118 / SCREEN_DIVISOR, 24 / SCREEN_DIVISOR, 28, NUMBOXCOLOR1, NUMBOXCOLOR2);
+  drawNum(bonusScore, 24 / SCREEN_DIVISOR, 14 / SCREEN_DIVISOR, 16, NUMBOX_COLOR1, NUMBOX_COLOR2);
 }
 
 #define SCENE_STAT_X (77 / SCREEN_DIVISOR)
@@ -203,43 +204,43 @@ void drawRPanel()
   clearRPanel();
   if (left >= 0)
   {
-    drawString(str, 34 / SCREEN_DIVISOR, 272 / SCREEN_DIVISOR, 24, 3, 16 * 1 - 12, 16 * 1 - 3, rpbuf);
-    drawLetter(left, 34 / SCREEN_DIVISOR, 450 / SCREEN_DIVISOR, 24, 3, 16 * 2 - 10, 16 * 2 - 1, rpbuf);
+    drawString(str, 34 / SCREEN_DIVISOR, 272 / SCREEN_DIVISOR, 24, 3, NUMBOXCOLOR1, NUMBOXCOLOR2, rpbuf);
+    drawLetter(left, 34 / SCREEN_DIVISOR, 450 / SCREEN_DIVISOR, 24, 3, LIVES_COLOR1, LIVES_COLOR2, rpbuf);
   }
   y = 24 / SCREEN_DIVISOR;
   if (!endless)
   {
-    y = drawNumRight(stage + 1, 124 / SCREEN_DIVISOR, y, 24, 16 * 1 - 12, 16 * 1 - 3);
-    drawLetter(38, 124 / SCREEN_DIVISOR, y, 24, 3, 16 * 1 - 12, 16 * 1 - 3, rpbuf);
+    y = drawNumRight(stage + 1, 124 / SCREEN_DIVISOR, y, 24, NUMBOXCOLOR1, NUMBOXCOLOR2);
+    drawLetter(38, 124 / SCREEN_DIVISOR, y, 24, 3, NUMBOXCOLOR1, NUMBOXCOLOR2, rpbuf);
     y += ((Fxp::Convert(24) * 1.7f) / Fxp::Convert(SCREEN_DIVISOR)).As<int>();
     if (scene >= 10)
     {
-      drawLetter('E' - 'A' + 10, 124 / SCREEN_DIVISOR, y, 24, 3, 16 * 1 - 12, 16 * 1 - 3, rpbuf);
+      drawLetter('E' - 'A' + 10, 124 / SCREEN_DIVISOR, y, 24, 3, NUMBOXCOLOR1, NUMBOXCOLOR2, rpbuf);
       return;
     }
   }
-  drawNumRight(scene + 1, 124 / SCREEN_DIVISOR, y, 24, 16 * 1 - 12, 16 * 1 - 3);
+  drawNumRight(scene + 1, 124 / SCREEN_DIVISOR, y, 24, NUMBOXCOLOR1, NUMBOXCOLOR2);
   if (hsScene >= 0)
   {
     y = SCENE_STAT_SIZE;
-    y = drawNumRight(stage + 1, SCENE_STAT_X, y, SCENE_STAT_SIZE, 16 * 1 - 12, 16 * 1 - 3);
-    drawLetter(38, SCENE_STAT_X, y, SCENE_STAT_SIZE, 3, 16 * 1 - 12, 16 * 1 - 3, rpbuf);
+    y = drawNumRight(stage + 1, SCENE_STAT_X, y, SCENE_STAT_SIZE, NUMBOXCOLOR1, NUMBOXCOLOR2);
+    drawLetter(38, SCENE_STAT_X, y, SCENE_STAT_SIZE, 3, NUMBOXCOLOR1, NUMBOXCOLOR2, rpbuf);
     y += SCENE_STAT_SIZE * 1.7f;
-    y = drawNumRight(hsScene + 1, SCENE_STAT_X, y, SCENE_STAT_SIZE, 16 * 1 - 12, 16 * 1 - 3);
+    y = drawNumRight(hsScene + 1, SCENE_STAT_X, y, SCENE_STAT_SIZE, NUMBOXCOLOR1, NUMBOXCOLOR2);
     y += SCENE_STAT_SIZE * 1.7f * 2;
-    y = drawNumRight(hsScSc, SCENE_STAT_X, y, SCENE_STAT_SIZE, 16 * 1 - 12, 16 * 1 - 3);
+    y = drawNumRight(hsScSc, SCENE_STAT_X, y, SCENE_STAT_SIZE, NUMBOXCOLOR1, NUMBOXCOLOR2);
     y += SCENE_STAT_SIZE * 1.7f;
     if (hsOfs >= 0)
     {
-      drawLetter(39, SCENE_STAT_X, y, SCENE_STAT_SIZE, 3, 16 * 2 - 12, 16 * 2 - 3, rpbuf);
+      drawLetter(39, SCENE_STAT_X, y, SCENE_STAT_SIZE, 3, HISCORE_AHEAD_COLOR1, HISCORE_AHEAD_COLOR2, rpbuf);
       y += SCENE_STAT_SIZE * 1.7f;
-      drawNumRight(hsOfs, SCENE_STAT_X, y, SCENE_STAT_SIZE, 16 * 2 - 12, 16 * 2 - 3);
+      drawNumRight(hsOfs, SCENE_STAT_X, y, SCENE_STAT_SIZE, HISCORE_AHEAD_COLOR1, HISCORE_AHEAD_COLOR2);
     }
     else
     {
-      drawLetter(38, SCENE_STAT_X, y, SCENE_STAT_SIZE, 3, 16 * 4 - 12, 16 * 4 - 3, rpbuf);
+      drawLetter(38, SCENE_STAT_X, y, SCENE_STAT_SIZE, 3, HISCORE_BEHIND_COLOR1, HISCORE_BEHIND_COLOR2, rpbuf);
       y += SCENE_STAT_SIZE * 1.7f;
-      drawNumRight(-hsOfs, SCENE_STAT_X, y, SCENE_STAT_SIZE, 16 * 4 - 12, 16 * 4 - 3);
+      drawNumRight(-hsOfs, SCENE_STAT_X, y, SCENE_STAT_SIZE, HISCORE_BEHIND_COLOR1, HISCORE_BEHIND_COLOR2);
     }
   }
 }
@@ -415,70 +416,70 @@ void drawTitleMenu()
     if (i == slcStg)
     {
       int sz = STG_BOX_SIZE + (6 + sctbl[(titleCnt * 16) & (DIV - 1)] / 24) / SCREEN_DIVISOR;
-      drawBox(stageX[i], stageY[i], sz, sz, 16 * 2 - 14, 16 * 2 - 3, buf);
+      drawBox(stageX[i], stageY[i], sz, sz, SELECTED_COLOR1, SELECTED_COLOR2, buf);
       if (i < STAGE_NUM)
       {
-        drawStringBuf(stgChr, 180 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, 16 * 1 - 14, 16 * 1 - 2, buf, 0);
-        drawNumCenter(i + 1, 308 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 16 * 1 - 14, 16 * 1 - 2);
+        drawStringBuf(stgChr, 180 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, MENU_COLOR1, MENU_COLOR2, buf, 0);
+        drawNumCenter(i + 1, 308 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, MENU_COLOR1, MENU_COLOR2);
       }
       else
       {
         switch (i)
         {
         case 10:
-          drawStringBuf(endlessChr, 188 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, 16 * 1 - 14, 16 * 1 - 2, buf, 0);
+          drawStringBuf(endlessChr, 188 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, MENU_COLOR1, MENU_COLOR2, buf, 0);
           break;
         case 11:
-          drawStringBuf(endlessChr, 93 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, 16 * 1 - 14, 16 * 1 - 2, buf, 0);
-          drawStringBuf(hardChr, 248 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, 16 * 1 - 14, 16 * 1 - 2, buf, 0);
+          drawStringBuf(endlessChr, 93 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, MENU_COLOR1, MENU_COLOR2, buf, 0);
+          drawStringBuf(hardChr, 248 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, MENU_COLOR1, MENU_COLOR2, buf, 0);
           break;
         case 12:
-          drawStringBuf(endlessChr, 36 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, 16 * 1 - 14, 16 * 1 - 2, buf, 0);
-          drawStringBuf(extChr, 190 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, 16 * 1 - 14, 16 * 1 - 2, buf, 0);
+          drawStringBuf(endlessChr, 36 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, MENU_COLOR1, MENU_COLOR2, buf, 0);
+          drawStringBuf(extChr, 190 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, MENU_COLOR1, MENU_COLOR2, buf, 0);
           break;
         case 13:
-          drawStringBuf(endlessChr, 56 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, 16 * 1 - 14, 16 * 1 - 2, buf, 0);
-          drawStringBuf(insChr, 210 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, 16 * 1 - 14, 16 * 1 - 2, buf, 0);
+          drawStringBuf(endlessChr, 56 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, MENU_COLOR1, MENU_COLOR2, buf, 0);
+          drawStringBuf(insChr, 210 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, MENU_COLOR1, MENU_COLOR2, buf, 0);
           break;
         case 14:
-          drawStringBuf(quitChr, 230 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, 16 * 1 - 14, 16 * 1 - 2, buf, 0);
+          drawStringBuf(quitChr, 230 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, MENU_COLOR1, MENU_COLOR2, buf, 0);
           break;
         }
       }
       if (i < STAGE_NUM + ENDLESS_STAGE_NUM)
       {
-        drawNumCenter(hiScore.stageScore[i], 308 / SCREEN_DIVISOR, 112 / SCREEN_DIVISOR, 12, 16 * 1 - 14, 16 * 1 - 2);
+        drawNumCenter(hiScore.stageScore[i], 308 / SCREEN_DIVISOR, 112 / SCREEN_DIVISOR, 12, MENU_COLOR1, MENU_COLOR2);
       }
     }
-    drawBox(stageX[i], stageY[i], STG_BOX_SIZE, STG_BOX_SIZE, 16 * 1 - 14, 16 * 1 - 3, buf);
+    drawBox(stageX[i], stageY[i], STG_BOX_SIZE, STG_BOX_SIZE, SELECT_COLOR1, SELECT_COLOR2, buf);
     if (i < 9)
     {
-      drawNumCenter(i + 1, stageX[i], stageY[i], 12, 16 * 1 - 16, 16 * 1 - 1);
+      drawNumCenter(i + 1, stageX[i], stageY[i], 12, 0, LETTER_EDGE_COLOR);
     }
     else
     {
       switch (i)
       {
       case 9:
-        drawNumCenter(10, stageX[i] + (8 / SCREEN_DIVISOR), stageY[i], 12, 16 * 1 - 16, 16 * 1 - 1);
+        drawNumCenter(10, stageX[i] + (8 / SCREEN_DIVISOR), stageY[i], 12, 0, LETTER_EDGE_COLOR);
         break;
       case 10:
-        drawLetterBuf('E' - 'A' + 10, stageX[i], stageY[i], 12, 2, 16 * 1 - 16, 16 * 1 - 1, buf, 0);
+        drawLetterBuf('E' - 'A' + 10, stageX[i], stageY[i], 12, 2, 0, LETTER_EDGE_COLOR, buf, 0);
         break;
       case 11:
-        drawLetterBuf('E' - 'A' + 10, stageX[i] - (8 / SCREEN_DIVISOR), stageY[i], 12, 2, 16 * 1 - 16, 16 * 1 - 1, buf, 0);
-        drawLetterBuf('H' - 'A' + 10, stageX[i] + (8 / SCREEN_DIVISOR), stageY[i], 12, 2, 16 * 1 - 16, 16 * 1 - 1, buf, 0);
+        drawLetterBuf('E' - 'A' + 10, stageX[i] - (8 / SCREEN_DIVISOR), stageY[i], 12, 2, 0, LETTER_EDGE_COLOR, buf, 0);
+        drawLetterBuf('H' - 'A' + 10, stageX[i] + (8 / SCREEN_DIVISOR), stageY[i], 12, 2, 0, LETTER_EDGE_COLOR, buf, 0);
         break;
       case 12:
-        drawLetterBuf('E' - 'A' + 10, stageX[i] - (8 / SCREEN_DIVISOR), stageY[i], 12, 2, 16 * 1 - 16, 16 * 1 - 1, buf, 0);
-        drawLetterBuf('E' - 'A' + 10, stageX[i] + (8 / SCREEN_DIVISOR), stageY[i], 12, 2, 16 * 1 - 16, 16 * 1 - 1, buf, 0);
+        drawLetterBuf('E' - 'A' + 10, stageX[i] - (8 / SCREEN_DIVISOR), stageY[i], 12, 2, 0, LETTER_EDGE_COLOR, buf, 0);
+        drawLetterBuf('E' - 'A' + 10, stageX[i] + (8 / SCREEN_DIVISOR), stageY[i], 12, 2, 0, LETTER_EDGE_COLOR, buf, 0);
         break;
       case 13:
-        drawLetterBuf('E' - 'A' + 10, stageX[i] - (8 / SCREEN_DIVISOR), stageY[i], 12, 2, 16 * 1 - 16, 16 * 1 - 1, buf, 0);
-        drawLetterBuf('I' - 'A' + 10, stageX[i] + (8 / SCREEN_DIVISOR), stageY[i], 12, 2, 16 * 1 - 16, 16 * 1 - 1, buf, 0);
+        drawLetterBuf('E' - 'A' + 10, stageX[i] - (8 / SCREEN_DIVISOR), stageY[i], 12, 2, 0, LETTER_EDGE_COLOR, buf, 0);
+        drawLetterBuf('I' - 'A' + 10, stageX[i] + (8 / SCREEN_DIVISOR), stageY[i], 12, 2, 0, LETTER_EDGE_COLOR, buf, 0);
         break;
       case 14:
-        drawLetterBuf('Q' - 'A' + 10, stageX[i], stageY[i], 12, 2, 16 * 1 - 16, 16 * 1 - 1, buf, 0);
+        drawLetterBuf('Q' - 'A' + 10, stageX[i], stageY[i], 12, 2, 0, LETTER_EDGE_COLOR, buf, 0);
         break;
       }
     }
@@ -524,7 +525,7 @@ void drawGameover()
   {
     y = LAYER_HEIGHT / 3;
   }
-  drawStringBuf(goChr, 24 / SCREEN_DIVISOR, y, 20, 2, 16 * 4 - 10, 16 * 1 - 1, buf, 0);
+  drawStringBuf(goChr, 24 / SCREEN_DIVISOR, y, 20, 2, GAMEOVER_COLOR, LETTER_EDGE_COLOR, buf, 0);
 }
 
 static int scCnt;
@@ -566,7 +567,7 @@ void drawStageClear()
   {
     y = LAYER_HEIGHT / 3;
   }
-  drawStringBuf(scChr, 24 / SCREEN_DIVISOR, y, 16, 2, 16 * 3 - 10, 16 * 1 - 1, buf, 0);
+  drawStringBuf(scChr, 24 / SCREEN_DIVISOR, y, 16, 2, STAGECLEAR_COLOR, LETTER_EDGE_COLOR, buf, 0);
 }
 
 static int psCnt = 0;
@@ -581,6 +582,6 @@ void drawPause()
   const char *psChr = "PAUSE";
   if ((psCnt & 63) < 32)
   {
-    drawStringBuf(psChr, 92 / SCREEN_DIVISOR, LAYER_HEIGHT / 3, 20, 2, 16 * 2 - 10, 16 * 1 - 1, buf, 0);
+    drawStringBuf(psChr, 92 / SCREEN_DIVISOR, LAYER_HEIGHT / 3, 20, 2, PAUSE_COLOR1, PAUSE_COLOR2, buf, 0);
   }
 }

@@ -20,6 +20,7 @@
 
 #include "noiz2sa.h"
 #include "screen.h"
+#include "clrtbl.h"
 #include "vector.h"
 #include "degutil.h"
 #include "ship.h"
@@ -821,14 +822,13 @@ void drawBulletsWake()
       continue;
     }
 
-    drawLine(x, y, sx, sy, 13 - fe->cnt / 5, 1, buf);
+    drawLine(x, y, sx, sy, WAKE_COLOR - fe->cnt / 16, 1, buf);
   }
 }
 
 static int foeColor[][2] = {
-    {16 * 4 - 1, 16 * 10 - 7}, {16 * 2 - 1, 16 * 8 - 7}, {16 * 6 - 1, 16 * 12 - 7}, {16 * 1 - 11, 16 * 1 - 4}};
+    {FOE_COLOR1, FOE_COLOR2}, {FOE_COLOR3, FOE_COLOR4}, {FOE_COLOR5, FOE_COLOR6}, {FOE_COLOR7, FOE_COLOR8}};
 
-#define FOE_HIT_COLOR 16 * 3 - 1
 
 void drawFoes()
 {
@@ -873,9 +873,9 @@ void drawFoes()
 #define BULLET_COLOR_NUM 3
 
 static int bulletColor[BULLET_COLOR_NUM][2] = {
-    {16 * 14 - 1, 16 * 2 - 1},
-    {16 * 16 - 1, 16 * 4 - 1},
-    {16 * 12 - 1, 16 * 6 - 1},
+    {BULLET_COLOR1, BULLET_COLOR2},
+    {BULLET_COLOR3, BULLET_COLOR4},
+    {BULLET_COLOR5, BULLET_COLOR6},
 };
 
 #define BULLET_WIDTH (6 / SCREEN_DIVISOR)

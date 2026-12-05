@@ -29,6 +29,7 @@
 #include "gamepad.h"
 #include "graphics_factory.h"
 #include "canvas_palette.h"
+#include "background.h"
 
 
 using namespace SRL::Math::Types;
@@ -1335,6 +1336,20 @@ int drawNumCenter(int n, int x, int y, int s, int c1, int c2)
 }
 
 /** @brief Returns the current pad state bitmask. */
+void toggleColorTheme()
+{
+  colorTheme = (colorTheme + 1) % COLOR_THEME_COUNT;
+  initColorTable();
+  // GetData() is the CRAM bank itself. Entry 0 is left alone: loadSprites() sets it.
+  if (Palette::palette != nullptr)
+  {
+    SRL::Types::HighColor *cram = Palette::palette->GetData();
+    for (int i = 1; i < 256; i++)
+      cram[i] = color[i];
+  }
+  reloadBackgroundColors();
+}
+
 int getPadState()
 {
 #if HW_DEBUG

@@ -99,6 +99,7 @@ int16_t Palette::LoadPalette(SRL::Bitmap::BitmapInfo* bitmap)
 /** @brief Initialises the shared global palette resource. */
 int32_t Palette::initPalette()
 {
+    initColorTable();
     if (palette)
     {
         return palette->GetId();

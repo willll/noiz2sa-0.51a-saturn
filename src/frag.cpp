@@ -15,6 +15,7 @@
 
 #include "noiz2sa.h"
 #include "screen.h"
+#include "clrtbl.h"
 #include "vector.h"
 #include "degutil.h"
 #include "shot.h"
@@ -205,9 +206,9 @@ void moveFrags()
 }
 
 static int fragColor[3][2][2] = {
-    {{16 * 8 - 7, 16 * 2 - 2}, {16 * 2 - 7, 16 * 8 - 2}},
-    {{16 * 5 - 7, 16 * 2 - 2}, {16 * 2 - 7, 16 * 5 - 2}},
-    {{16 * 1 - 10, 16 * 1 - 5}, {16 * 1 - 5, 16 * 1 - 10}},
+    {{FRAG_COLOR1, FRAG_COLOR2}, {FRAG_COLOR3, FRAG_COLOR4}},
+    {{FRAG_COLOR5, FRAG_COLOR6}, {FRAG_COLOR7, FRAG_COLOR8}},
+    {{FRAG_COLOR9, FRAG_COLOR10}, {FRAG_COLOR11, FRAG_COLOR12}},
 };
 
 /** @brief Draws all active fragments. */

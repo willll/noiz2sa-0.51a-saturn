@@ -16,6 +16,7 @@
 
 #include "noiz2sa.h"
 #include "screen.h"
+#include "clrtbl.h"
 #include "vector.h"
 #include "degutil.h"
 #include "ship.h"
@@ -157,8 +158,6 @@ void moveBonuses()
   }
 }
 
-#define BONUS_COLOR_1 16 * 3 - 3
-#define BONUS_COLOR_2 16 * 4 - 7
 #define BONUS_DRAW_WIDTH (8 / SCREEN_DIVISOR)
 
 // Bonus stars were ~89% of drawBox calls in heavy scenes. The slave draws them

@@ -47,8 +47,8 @@ static int boardRepXn, boardRepYn;
 // NBG0 is an 8-bit bitmap with its own palette: each pixel is one of these indices.
 static constexpr uint8_t kBgPixelOutside = 0; ///< black, beside the playfield
 static constexpr uint8_t kBgPixelBase = 1;
-static constexpr uint8_t kBgPixelFill = 2;    ///< color[1]
-static constexpr uint8_t kBgPixelBorder = 3;  ///< color[3]
+static constexpr uint8_t kBgPixelFill = 2;
+static constexpr uint8_t kBgPixelBorder = 3;
 static constexpr uint32_t BACKGROUND_HASH_OFFSET = 2166136261u;
 static constexpr uint32_t BACKGROUND_HASH_PRIME = 16777619u;
 
@@ -363,6 +363,18 @@ static int sBgStep = -1; ///< step of the run in flight
 static bool sBgTaskInFlight = false;
 
 /** @brief Allocates the VDP2 background layer if it is not already present. */
+/** @brief Loads the theme's background colours into NBG0's palette bank. */
+static void loadBackgroundPalette()
+{
+  const BackgroundColors &bg = kBgColors[colorTheme];
+  static SRL::Types::HighColor paletteColors[4];
+  paletteColors[kBgPixelOutside] = SRL::Types::HighColor(0, 0, 0);
+  paletteColors[kBgPixelBase] = SRL::Types::HighColor(bg.base[0], bg.base[1], bg.base[2]);
+  paletteColors[kBgPixelFill] = SRL::Types::HighColor(bg.fill[0], bg.fill[1], bg.fill[2]);
+  paletteColors[kBgPixelBorder] = SRL::Types::HighColor(bg.border[0], bg.border[1], bg.border[2]);
+  SRL::VDP2::NBG0::TilePalette.Load(paletteColors, 4);
+}
+
 static void ensureBackgroundLayer()
 {
   if (backgroundLayerVram != nullptr)
@@ -391,12 +403,7 @@ static void ensureBackgroundLayer()
   }
   SRL::CRAM::SetBankUsedState((uint16_t)paletteBank, SRL::CRAM::TextureColorMode::Paletted256, true);
   SRL::VDP2::NBG0::TilePalette = SRL::CRAM::Palette(SRL::CRAM::TextureColorMode::Paletted256, (uint16_t)paletteBank);
-  static SRL::Types::HighColor paletteColors[4] = {
-      SRL::Types::HighColor(0, 0, 0),         // kBgPixelOutside
-      SRL::Types::HighColor((uint16_t)0xffff), // kBgPixelBase
-      color[1],                                // kBgPixelFill
-      color[3]};                               // kBgPixelBorder
-  SRL::VDP2::NBG0::TilePalette.Load(paletteColors, 4);
+  loadBackgroundPalette();
 
   SRL::Logger::LogInfo(
       "[BACKGROUND] NBG0 VRAM addr=%p size=%d mode=8-bit container=%dx%d",
@@ -655,6 +662,12 @@ void setStageBackground(int bn)
 void toggleBackgroundOutlines()
 {
   sBgOutlineOnly = !sBgOutlineOnly;
+}
+
+void reloadBackgroundColors()
+{
+  if (backgroundLayerVram != nullptr)
+    loadBackgroundPalette();
 }
 
 /** @brief Advances the background animation and update cadence. */

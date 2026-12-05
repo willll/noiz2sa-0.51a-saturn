@@ -1633,12 +1633,13 @@ int main()
         SRL::Logger::LogDebug("[INPUT] START pressed - Game resumed (frame: %d)", tick);
       }
     }
-    // X / Y: sound-effect volume down / up. Z: outline-only background. Any screen.
+    // X / Y: sound-effect volume down / up. Z: colour theme. C: outline-only background. Any screen.
     if (gamepad && gamepad->IsConnected())
     {
       if (gamepad->WasPressed(SRL::Input::Digital::Button::X)) changeSfxVolume(-1);
       if (gamepad->WasPressed(SRL::Input::Digital::Button::Y)) changeSfxVolume(+1);
-      if (gamepad->WasPressed(SRL::Input::Digital::Button::Z)) toggleBackgroundOutlines();
+      if (gamepad->WasPressed(SRL::Input::Digital::Button::Z)) toggleColorTheme();
+      if (gamepad->WasPressed(SRL::Input::Digital::Button::C)) toggleBackgroundOutlines();
     }
 #endif
 
