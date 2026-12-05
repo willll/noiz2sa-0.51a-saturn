@@ -36,7 +36,8 @@ Sources:
 - A or B: Fire (in game), confirm/start stage (title)
 - L or R: Slow down the ship (hold)
 - X / Y: Sound-effect volume down / up (not saved)
-- Z: Background boards filled or outlines only (not saved)
+- Z: Colours: blue theme of the NOIZ2SA PSP port, or the original colours (not saved)
+- C: Background boards filled or outlines only (not saved)
 - START: Pause / resume during gameplay
 
 Notes:

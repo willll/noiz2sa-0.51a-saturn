@@ -15,6 +15,7 @@
 
 #include "noiz2sa.h"
 #include "screen.h"
+#include "clrtbl.h"
 #include "vector.h"
 #include "degutil.h"
 #include "shot.h"
@@ -72,8 +73,8 @@ void drawShots() {
     x = (st->pos.x/SCAN_WIDTH*LAYER_WIDTH)>>8;
     y = (st->pos.y/SCAN_HEIGHT*LAYER_HEIGHT)>>8;
     d = (st->cnt*16)&(DIV/8-1);
-    drawBox(x+((sctbl[d]*SHOT_WIDTH)>>8), y, SHOT_WIDTH, SHOT_HEIGHT, 16*7-8, 16*7-1, buf);
-    drawBox(x-((sctbl[d]*SHOT_WIDTH)>>8), y, SHOT_WIDTH, SHOT_HEIGHT, 16*7-8, 16*7-1, buf);
+    drawBox(x+((sctbl[d]*SHOT_WIDTH)>>8), y, SHOT_WIDTH, SHOT_HEIGHT, SHOT_COLOR1, SHOT_COLOR2, buf);
+    drawBox(x-((sctbl[d]*SHOT_WIDTH)>>8), y, SHOT_WIDTH, SHOT_HEIGHT, SHOT_COLOR1, SHOT_COLOR2, buf);
   }
 }
 
