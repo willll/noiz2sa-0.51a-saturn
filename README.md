@@ -33,7 +33,7 @@ Sources:
 ### Sega Saturn Controls
 
 - D-Pad: Move ship (in game), navigate stage select (title)
-- A or B: Fire (in game), confirm/start stage (title)
+- A or B: Fire (in game), confirm/start stage (title), skip the game-over and stage-clear screens
 - L or R: Slow down the ship (hold)
 - X / Y: Sound-effect volume down / up (not saved)
 - Z: Colours: blue theme of the NOIZ2SA PSP port, or the original colours (not saved)
@@ -43,6 +43,7 @@ Sources:
 Notes:
 
 - Pause is toggled with START only while in-game.
+- X, Y, Z and C work on every screen, including the title and pause.
 - The legacy PC controls listed later in this README are kept for historical reference.
 
 ## Building
