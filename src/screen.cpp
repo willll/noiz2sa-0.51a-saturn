@@ -1335,7 +1335,7 @@ int drawNumCenter(int n, int x, int y, int s, int c1, int c2)
   return y;
 }
 
-/** @brief Returns the current pad state bitmask. */
+/** @brief Switches between the PSP and the original colours (palette and background). */
 void toggleColorTheme()
 {
   colorTheme = (colorTheme + 1) % COLOR_THEME_COUNT;
@@ -1350,6 +1350,7 @@ void toggleColorTheme()
   reloadBackgroundColors();
 }
 
+/** @brief Returns the current pad state bitmask. */
 int getPadState()
 {
 #if HW_DEBUG
