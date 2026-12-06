@@ -373,6 +373,12 @@ SDL_mixer and Ogg Vorbis CODEC to play BGM/SE.
 2002 11/ 3  ver. 0.3
 
 
+-- Music
+
+Stages 6-10 of the Saturn port play free tracks (public domain and CC0);
+their authors and sources are listed in cd/music/CREDITS.md.
+
+
 -- License
 
 License

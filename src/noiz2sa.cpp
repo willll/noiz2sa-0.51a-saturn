@@ -310,9 +310,20 @@ void initGame(int stg)
   if (stg < STAGE_NUM)
   {
     setStageBackground(stg % 5 + 1);
-    SRL::Logger::LogDebug("[CDDA] IN_GAME: playMusic(%d) for stage=%d", stg % 5 + 1, stg);
-    playMusic(stg % 5 + 1);
-    SRL::Logger::LogDebug("[GAME] Stage %d: Background/Music set to %d", stg, stg % 5 + 1);
+    int music = stg % 5 + 1;
+    if (stg >= 5)
+    {
+      // Stages 6-10: one of the free tracks at random, not the one played last. The clock,
+      // not g_random, so the pick does not change the game's random sequence.
+      static int lastExtra = -1;
+      int pick = (int)(SDL_GetTicks() % EXTRA_MUSIC_NUM);
+      if (pick == lastExtra)
+        pick = (pick + 1) % EXTRA_MUSIC_NUM;
+      lastExtra = pick;
+      music = EXTRA_MUSIC_FIRST + pick;
+    }
+    SRL::Logger::LogDebug("[CDDA] IN_GAME: playMusic(%d) for stage=%d", music, stg);
+    playMusic(music);
   }
   else
   {
