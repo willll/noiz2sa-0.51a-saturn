@@ -25,6 +25,8 @@ void encodeHiScoreBackupData(HiScoreBackupData *outData, const HiScore *hiScore)
     outData->endlessStageScore[i] = (int32_t)hiScore->stageScore[STAGE_NUM + i];
   }
   outData->stage = (int32_t)hiScore->stage;
+  outData->colorTheme = (int32_t)hiScore->colorTheme;
+  outData->screenOrientation = (int32_t)hiScore->screenOrientation;
 }
 
 /** @brief Decodes the backup binary layout into a HiScore structure. */
@@ -59,6 +61,9 @@ bool decodeHiScoreBackupData(const HiScoreBackupData *data, HiScore *outHiScore)
     outHiScore->stageScore[STAGE_NUM + i] = (int)data->endlessStageScore[i];
   }
   outHiScore->stage = (int)data->stage;
+  // Not range-checked here: loadPreference() ignores values it cannot apply.
+  outHiScore->colorTheme = (int)data->colorTheme;
+  outHiScore->screenOrientation = (int)data->screenOrientation;
 
   return true;
 }
