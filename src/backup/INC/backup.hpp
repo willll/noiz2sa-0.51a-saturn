@@ -116,7 +116,6 @@ namespace SRL::Backup {
         using BupFormat = int32_t (*)(uint32_t device);
         using BupStat = int32_t (*)(uint32_t device, uint32_t dummy, BupStatusTable *table);
         using BupWrite = int32_t (*)(uint32_t device, BupWriteTable *table, volatile uint8_t *data, bool overwrite);
-        using BupExists = int32_t (*)(uint32_t device, uint8_t *filename, volatile uint8_t *dummy);
         using BupRead = int32_t (*)(uint32_t device, uint8_t *filename, volatile uint8_t *data);
         using BupDelete = int32_t (*)(uint32_t device, uint8_t *filename);
         using BupDir = int32_t (*)(uint32_t device, uint8_t *filename, uint16_t tbsize, BupWriteTable *table);
@@ -404,18 +403,6 @@ namespace SRL::Backup {
             return ret;
         }
         
-        /**
-         * @brief Checks whether a file with the given name exists on the backup device.
-         * @param device   The backup device to search.
-         * @param filename Null-terminated file name to look up.
-         * @return BupStatus::Found if the file exists, BupStatus::NotFound otherwise.
-         */
-        int32_t FileExists(BupDevice device, unsigned char *filename)
-        {
-            auto func = GetBupFunction<BupExists>(20);
-            return func(device, (uint8_t*)filename, reinterpret_cast<volatile uint8_t*>(1));
-        }
-
         /**
          * @brief Reads a file from the backup device into a caller-supplied buffer.
          * @param device   The backup device to read from.

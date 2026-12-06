@@ -40,6 +40,7 @@
 #include "bulletml_binary/bulletml_runtime_alloc_policy.h"
 #include "bulletml_runtime_factory.h"
 #include "foecommand.h"
+#include "frame_ticks.h"
 
 
 static int noSound = 0;
@@ -305,9 +306,9 @@ void initGame(int stg)
                         stagePrm[stg].startLevel.As<int>(),
                         stagePrm[stg].levelInc.As<int>());
 
+  preloadChunksNow();
   if (stg < STAGE_NUM)
   {
-    preloadChunksNow();
     setStageBackground(stg % 5 + 1);
     SRL::Logger::LogDebug("[CDDA] IN_GAME: playMusic(%d) for stage=%d", stg % 5 + 1, stg);
     playMusic(stg % 5 + 1);
@@ -317,14 +318,12 @@ void initGame(int stg)
   {
     if (!insane)
     {
-      preloadChunksNow();
       setStageBackground(0);
       SRL::Logger::LogDebug("[CDDA] IN_GAME endless-normal: playMusic(0)");
       playMusic(0);
     }
     else
     {
-      preloadChunksNow();
       setStageBackground(6);
       SRL::Logger::LogDebug("[CDDA] IN_GAME endless-insane: playMusic(6)");
       playMusic(6);
@@ -980,15 +979,8 @@ static constexpr int kTicksPerFrame = SRL_FRAMERATE < 0 ? -SRL_FRAMERATE : (SRL_
 static volatile uint32_t sVblankCount = 0;
 static void countVblank() { sVblankCount++; }
 
-/** @brief Game ticks to run before this frame's draw: kTicksPerFrame, so the ship and
- *  bullets move the same distance every frame. Each tick costs `interval` vblank time
- *  (INTERVAL_BASE per vblank, 60 ticks/s at full speed). With many bullets `interval`
- *  grows (PC/GP32 slowdown): like the PC version, which ran one tick per drawn frame
- *  and drew fewer frames, the frame is held for extra vblanks instead of running fewer
- *  ticks. At 60 fps a frame that ran a vblank late runs one tick more, so the game
- *  keeps its speed (the PC version caught up to 5 frames). Later than that, or at
- *  30 fps, it does not catch up: the game slows down instead of bullets jumping ahead
- *  of the ship, so bullet walls stay dodgeable. */
+/** @brief Waits until this frame's ticks are due, then returns how many to run (see
+ *  takeFrameTicks()). */
 static int gameTicksDue()
 {
   static uint32_t sLastVblank = 0;
@@ -1002,16 +994,7 @@ static int gameTicksDue()
     if (sPending >= cost)
       break;
   }
-  int ticks = kTicksPerFrame;
-  sPending -= cost;
-  if (kTicksPerFrame == 1 && sPending >= cost)
-  {
-    ticks++;
-    sPending -= cost;
-  }
-  if (sPending >= (uint32_t)interval)
-    sPending = 0;
-  return ticks;
+  return takeFrameTicks(sPending, kTicksPerFrame, interval);
 }
 static uint32_t gFpsTimes100 = 0;
 static uint32_t gLastDisplayedFpsTimes100 = 0xFFFFFFFFu;
@@ -1634,14 +1617,6 @@ int main()
 #if HW_DEBUG || NOIZ2SA_LOG_TO_DEV_CART
     static uint32_t sPhaseTraceCounter = 0u;
 #endif
-#if HW_DEBUG
-    static uint32_t sPhaseProbeLoops = 0u;
-    const bool probePhase = false; // Disabled for sustained gameplay testing
-    if (probePhase)
-    {
-      SRL::Logger::LogInfo("[PHASE] loop-start loop=%lu status=%d", (unsigned long)sPhaseProbeLoops, status);
-    }
-#endif
     // Start toggles pause (WasPressed() is true only on the frame the button goes down).
     // Not polled in HW_DEBUG soak builds.
 #if !HW_DEBUG
@@ -1730,36 +1705,12 @@ int main()
   #if HW_DEBUG || NOIZ2SA_LOG_TO_DEV_CART
     setDiagPhase(1u); // move/update phase
   #endif
-#if HW_DEBUG
-    if (probePhase)
-    {
-      SRL::Logger::LogInfo("[PHASE] pre-move loop=%lu", (unsigned long)sPhaseProbeLoops);
-    }
-#endif
     for (int ticksDue = gameTicksDue(); ticksDue > 0; ticksDue--)
     {
-#if HW_DEBUG
-      if (probePhase)
-      {
-        SRL::Logger::LogInfo("[PHASE] pre-move-call loop=%lu", (unsigned long)sPhaseProbeLoops);
-      }
-#endif
       move();
-#if HW_DEBUG
-      if (probePhase)
-      {
-        SRL::Logger::LogInfo("[PHASE] post-move-call loop=%lu", (unsigned long)sPhaseProbeLoops);
-      }
-#endif
       tick++;
     }
     uint32_t timeMoveUs = SDL_GetProfileMicros() - phaseStartUs;
-#if HW_DEBUG
-    if (probePhase)
-    {
-      SRL::Logger::LogInfo("[PHASE] post-move loop=%lu us=%lu", (unsigned long)sPhaseProbeLoops, (unsigned long)timeMoveUs);
-    }
-#endif
 
     uint32_t timeSmokeUs = 0;
     uint32_t timeDrawUs = 0;
@@ -1769,12 +1720,6 @@ int main()
     #if HW_DEBUG || NOIZ2SA_LOG_TO_DEV_CART
       setDiagPhase(2u); // render phase
     #endif
-#if HW_DEBUG
-      if (probePhase)
-      {
-        SRL::Logger::LogInfo("[PHASE] pre-draw loop=%lu hwfree=%u", (unsigned long)sPhaseProbeLoops, (unsigned)SRL::Memory::HighWorkRam::GetFreeSpace());
-      }
-#endif
       phaseStartUs = SDL_GetProfileMicros();
       smokeScreen();
       timeSmokeUs = SDL_GetProfileMicros() - phaseStartUs;
@@ -1782,22 +1727,10 @@ int main()
       phaseStartUs = SDL_GetProfileMicros();
       draw();
       timeDrawUs = SDL_GetProfileMicros() - phaseStartUs;
-#if HW_DEBUG
-      if (probePhase)
-      {
-        SRL::Logger::LogInfo("[PHASE] post-draw loop=%lu us=%lu hwfree=%u", (unsigned long)sPhaseProbeLoops, (unsigned long)timeDrawUs, (unsigned)SRL::Memory::HighWorkRam::GetFreeSpace());
-      }
-#endif
 
       phaseStartUs = SDL_GetProfileMicros();
       flipScreen();
       timeFlipUs = SDL_GetProfileMicros() - phaseStartUs;
-#if HW_DEBUG
-      if (probePhase)
-      {
-        SRL::Logger::LogInfo("[PHASE] post-flip loop=%lu us=%lu", (unsigned long)sPhaseProbeLoops, (unsigned long)timeFlipUs);
-      }
-#endif
 
       consumeScreenVdpPerfStats(&frameVdpStats);
 
@@ -1856,12 +1789,6 @@ int main()
       }
     #endif
     #endif
-#if HW_DEBUG
-      if (probePhase)
-      {
-        SRL::Logger::LogInfo("[PHASE] pre-sync loop=%lu", (unsigned long)sPhaseProbeLoops);
-      }
-#endif
       synchronizeFrame();
       startPlayfieldPrep(); // after the sync: slSynch() waits for queued slave work
       checkRuntimeAllocs();
@@ -1878,27 +1805,7 @@ int main()
       }
     #endif
     #endif
-#if HW_DEBUG
-      if (probePhase)
-      {
-        SRL::Logger::LogInfo("[PHASE] post-sync loop=%lu", (unsigned long)sPhaseProbeLoops);
-      }
-#endif
-    #if defined(NOIZ2SA_REFRESH_ONLY_SKIP_SOUND_TICK) && (NOIZ2SA_REFRESH_ONLY_SKIP_SOUND_TICK != 0)
-      static uint32_t sRefreshOnlySoundTickCalls = 0u;
-      ++sRefreshOnlySoundTickCalls;
-      if (sRefreshOnlySoundTickCalls <= 8u || (sRefreshOnlySoundTickCalls % 120u) == 0u)
-      {
-        SRL::Logger::LogDebug(
-        "[SYNC_TRACE] refresh-only soundTick skipped call=%lu status=%d tick=%d hwfree=%lu",
-        (unsigned long)sRefreshOnlySoundTickCalls,
-        status,
-        tick,
-        (unsigned long)SRL::Memory::HighWorkRam::GetFreeSpace());
-      }
-    #else
       soundTick(); // Pump M68K driver every frame
-    #endif
     }
   #endif
     uint32_t timeSyncUs = SDL_GetProfileMicros() - phaseStartUs;
@@ -2178,12 +2085,6 @@ int main()
       logPerfTraceWindowAndReset();
     }
 
-#if HW_DEBUG
-    if (probePhase)
-    {
-      sPhaseProbeLoops++;
-    }
-#endif
 
   }
   quitLast();

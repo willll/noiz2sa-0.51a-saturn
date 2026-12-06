@@ -145,7 +145,6 @@ set_property(CACHE NOIZ2SA_TATE PROPERTY STRINGS 0 1 2)
 option(NOIZ2SA_DISABLE_DOUBLE_BUFFER "Disable frame synchronize/swap pacing" OFF)
 option(NOIZ2SA_PERF_MODE "Enable performance mode (disables non-essential draws for benchmarking)" OFF)
 option(NOIZ2SA_BULLETML_STARTUP_ONLY_POLICY "Enable startup-only BulletML runtime allocation policy" OFF)
-option(NOIZ2SA_REFRESH_ONLY_SKIP_SOUND_TICK "Skip per-frame soundTick() in refresh-only sync builds" OFF)
 option(NOIZ2SA_ENABLE_INVINCIBLE "Make player invincible (debug/testing)" OFF)
 option(NOIZ2SA_ENABLE_AUTO_SHOT "Automatically fire without button input (debug/testing)" OFF)
 # Profiling/soak runs without a controller: skip the title and start this stage
@@ -366,12 +365,6 @@ if(NOIZ2SA_BULLETML_STARTUP_ONLY_POLICY)
     add_compile_definitions(NOIZ2SA_BULLETML_STARTUP_ONLY_POLICY=1)
 else()
     add_compile_definitions(NOIZ2SA_BULLETML_STARTUP_ONLY_POLICY=0)
-endif()
-
-if(NOIZ2SA_REFRESH_ONLY_SKIP_SOUND_TICK)
-    add_compile_definitions(NOIZ2SA_REFRESH_ONLY_SKIP_SOUND_TICK=1)
-else()
-    add_compile_definitions(NOIZ2SA_REFRESH_ONLY_SKIP_SOUND_TICK=0)
 endif()
 
 if(NOIZ2SA_ENABLE_INVINCIBLE)
@@ -1543,6 +1536,12 @@ add_sh2_logic_test(
     "${CMAKE_SOURCE_DIR}/src/hiscore_persistence_format.cpp"
 )
 
+add_sh2_logic_test(
+    "noiz2sa_frame_ticks_ut"
+    "${CMAKE_SOURCE_DIR}/Tests/frame_ticks/frame_ticks_unit_tests.cpp"
+    "cd_frame_ticks"
+)
+
 # ============================================================================
 # CTest Registration
 # ============================================================================
@@ -1612,6 +1611,16 @@ add_test(
             --log "${CMAKE_SOURCE_DIR}/Tests/uts_hiscore_persistence.log"
 )
 set_tests_properties(hiscore_persistence_test PROPERTIES TIMEOUT 700)
+
+add_test(
+    NAME frame_ticks_test
+    COMMAND bash "${CMAKE_SOURCE_DIR}/Tests/test_native_sh2_campaign.sh"
+            --cd-name noiz2sa_frame_ticks_ut
+            --emulator mednafen
+            --strict
+            --log "${CMAKE_SOURCE_DIR}/Tests/uts_frame_ticks.log"
+)
+set_tests_properties(frame_ticks_test PROPERTIES TIMEOUT 700)
 
 add_test(
     NAME bulletml_all_xml_recursive_test
