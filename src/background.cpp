@@ -104,6 +104,7 @@ static void fillBackgroundSpan(uint8_t *dst, int count, uint8_t pixel)
 struct BackgroundRect
 {
   int16_t x, y, width, height;
+  bool outline = false; ///< from Board::outline
 };
 // Largest background: 53 boards repeated 4x4 = 848 rectangles.
 static constexpr int kMaxBackgroundRects = 1024;
@@ -186,6 +187,7 @@ static int collectBackgroundRects(
                 &rects[count]))
         {
           turnBackgroundRect(&rects[count]);
+          rects[count].outline = bd->outline;
           count++;
         }
       }
@@ -275,7 +277,7 @@ static void buildBackgroundRow(int y, bool outlineOnly)
     else
     {
       line[0] = kBgPixelBorder;
-      if (!outlineOnly)
+      if (!outlineOnly && !rc.outline)
         fillBackgroundSpan(line + 1, rc.width - 2, kBgPixelFill);
       line[rc.width - 1] = kBgPixelBorder;
     }
@@ -562,6 +564,7 @@ static void addBoard(int x, int y, int z, int width, int height)
   board[bdIdx].z = z;
   board[bdIdx].width = width / z;
   board[bdIdx].height = height / z;
+  board[bdIdx].outline = false;
   bdIdx++;
 }
 
@@ -670,6 +673,9 @@ void setStageBackground(int bn)
     addBoard(32768, 40000, 420, 65536, 5000);
     addBoard(30000, 32768, 370, 4800, 65536);
     addBoard(32768, 0, 8, 65536, 10000);
+    // So close (depth 8) that it covers the whole playfield for about a second every
+    // 11 s, in one flat colour: drawn as an outline here, so the sweep still shows.
+    board[bdIdx - 1].outline = true;
     boardMx = 10;
     boardMy = 100;
     boardRepx = boardRepy = 65536;

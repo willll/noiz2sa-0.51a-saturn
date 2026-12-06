@@ -518,7 +518,6 @@ void moveTitleMenu()
 }
 
 #define MENU_LETTER_SIZE 12
-#define MENU_LINE1_Y (32 / SCREEN_DIVISOR)
 #define MENU_LINE2_Y (80 / SCREEN_DIVISOR)
 
 /** @brief Draws menu text centred across the playfield. */
@@ -535,7 +534,6 @@ static void drawOptionsMenu()
   static const char *const screenNames[SCREEN_ORIENTATION_COUNT] = {"NORMAL", "TATE CW", "TATE CCW"};
   const char *const names[OPTION_ROW_COUNT] = {"COLORS", "SCREEN", "CREDITS", "BACK"};
   const char *const values[OPTION_ROW_COUNT] = {themeNames[colorTheme], screenNames[screenOrientation], "", ""};
-  drawMenuString("OPTIONS", MENU_LINE1_Y, MENU_COLOR1, MENU_COLOR2);
   for (int i = 0; i < OPTION_ROW_COUNT; i++)
   {
     const int y = (130 + i * 90) / SCREEN_DIVISOR;
@@ -623,25 +621,11 @@ void drawTitleMenu()
     {
       const int grow = (6 + sctbl[(titleCnt * 16) & (DIV - 1)] / 24) / SCREEN_DIVISOR;
       drawBox(stageX[i], stageY[i], stageW[i] + grow, STG_BOX_SIZE + grow, SELECTED_COLOR1, SELECTED_COLOR2, buf);
-      if (i < STAGE_NUM)
-      {
-        char stg[] = "STAGE 10";
-        if (i < 9)
-        {
-          stg[6] = '1' + i;
-          stg[7] = '\0';
-        }
-        drawMenuString(stg, MENU_LINE1_Y, MENU_COLOR1, MENU_COLOR2);
-      }
-      else if (i < QUIT_BOX)
+      // The box's name would sit behind the title; only the endless modes are named, below it.
+      if (i > STAGE_NUM && i < QUIT_BOX)
       {
         static const char *const modes[ENDLESS_STAGE_NUM] = {"", "HARD", "EXTREME", "INSANE"};
-        drawMenuString("ENDLESS", MENU_LINE1_Y, MENU_COLOR1, MENU_COLOR2);
         drawMenuString(modes[i - STAGE_NUM], MENU_LINE2_Y, MENU_COLOR1, MENU_COLOR2);
-      }
-      else
-      {
-        drawMenuString(i == QUIT_BOX ? "QUIT" : "OPTIONS", MENU_LINE1_Y, MENU_COLOR1, MENU_COLOR2);
       }
     }
     drawBox(stageX[i], stageY[i], stageW[i], STG_BOX_SIZE, SELECT_COLOR1, SELECT_COLOR2, buf);

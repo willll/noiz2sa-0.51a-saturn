@@ -16,6 +16,7 @@
 typedef struct {
   int x, y, z;
   int width, height;
+  bool outline; ///< drawn as an outline only, even with filled boards
 } Board;
 
 #define BOARD_MAX 256
