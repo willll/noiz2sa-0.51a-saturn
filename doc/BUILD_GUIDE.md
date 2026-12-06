@@ -104,7 +104,7 @@ cmake --build build
 | Option | Values | Default | Description |
 |--------|--------|---------|-------------|
 | `SRL_MODE` | NTSC/PAL | NTSC | Video standard |
-| `SRL_FRAMERATE` | N / -N / 0 | -2 | VBlanks per frame: N = exactly N (1 = 60 fps, 2 = 30 fps), -N = at least N (a slow frame is not held to the next multiple), 0 = every vblank. -2 caps the game at 30 fps. Game speed does not depend on it: each frame runs the game ticks due (60 per second, fewer with many bullets, as on PC/GP32), at most 2, so a slow frame slows the game instead of making bullets jump |
+| `SRL_FRAMERATE` | N / -N / 0 | -1 | VBlanks per frame: N = exactly N (1 = 60 fps, 2 = 30 fps), -N = at least N (a slow frame is not held to the next multiple), 0 = every vblank. -1 caps the game at 60 fps, -2 at 30. Each frame runs one game tick per vblank of the cap and is held for the tick time due (60 ticks per second, fewer with many bullets, as on PC/GP32), so a slow frame slows the game instead of making bullets jump |
 | `SRL_HIGH_RES` | ON/OFF | OFF | Enable high resolution mode |
 | `NOIZ2SA_ENABLE_SMOKE` | ON/OFF | OFF | Afterimage trails behind enemies and bonuses, faded by the slave CPU (light version, no smoke drift). Costs ~6 fps in heavy scenes on hardware (stage 12: 34.1 → 28.0) |
 

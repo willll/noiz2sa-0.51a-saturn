@@ -324,10 +324,11 @@ static void showBackgroundWindow(int window)
   SRL::VDP2::NBG0::SetPosition(position);
 }
 
-// SGL's slSynch() waits for the slave, so each slave run must stay short: one run
+// SGL's slSynch() waits for the slave, so each slave run must stay short (8 bands fit a
+// 60 fps frame beside the playfield clear; 4 held the sync up to 5 ms): one run
 // collects the rectangles, then each run draws one band into the hidden window.
 // The collect run follows a flip, so the window being drawn is never on screen.
-static constexpr int kBgBands = 4;
+static constexpr int kBgBands = 8;
 static constexpr int kBgCollectStep = 0; ///< steps 1..kBgBands draw band step-1
 static_assert(LAYER_WIDTH % kBgBands == 0 && LAYER_HEIGHT % kBgBands == 0, "background bands must tile the layer");
 
