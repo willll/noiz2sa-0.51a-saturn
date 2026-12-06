@@ -319,16 +319,19 @@ void initAttractManager()
 static int titleCnt;
 static int mnp;
 
-// Options screen, opened from OPTIONS_BOX: one row per option, then BACK.
+// Options screen, opened from OPTIONS_BOX: one row per option, CREDITS, then BACK.
 enum OptionRow
 {
   OPTION_COLORS,
   OPTION_SCREEN,
+  OPTION_CREDITS,
   OPTION_BACK,
   OPTION_ROW_COUNT
 };
 static bool inOptions = false;
 static int optSel;
+static bool inCredits = false; ///< the credits page, opened from the options
+static int creditsScroll;      ///< pixels the credits have moved up
 
 int initTitleAtr()
 {
@@ -338,6 +341,7 @@ int initTitleAtr()
   slcStg = hiScore.stage;
   mnp = 0;
   inOptions = false;
+  inCredits = false;
   return slcStg;
 }
 
@@ -411,7 +415,12 @@ static void moveOptionsMenu(int p, int btn)
   }
   else if (btn & PAD_BUTTON1)
   {
-    if (optSel == OPTION_BACK)
+    if (optSel == OPTION_CREDITS)
+    {
+      inCredits = true;
+      creditsScroll = 0;
+    }
+    else if (optSel == OPTION_BACK)
     {
       inOptions = false;
       if (colorTheme != hiScore.colorTheme || screenOrientation != hiScore.screenOrientation)
@@ -459,6 +468,17 @@ void moveTitleMenu()
   else if (btn == 0)
   {
     mnp = 1;
+  }
+  if (inCredits)
+  {
+    creditsScroll++;
+    if (mnp && (btn & PAD_BUTTON1)) // A or B: back to the options
+    {
+      inCredits = false;
+      mnp = 0;
+    }
+    titleCnt++;
+    return;
   }
   if (inOptions)
   {
@@ -513,16 +533,66 @@ static void drawOptionsMenu()
 {
   static const char *const themeNames[COLOR_THEME_COUNT] = {"PSP", "ORIGINAL"};
   static const char *const screenNames[SCREEN_ORIENTATION_COUNT] = {"NORMAL", "TATE CW", "TATE CCW"};
-  const char *const names[OPTION_ROW_COUNT] = {"COLORS", "SCREEN", "BACK"};
-  const char *const values[OPTION_ROW_COUNT] = {themeNames[colorTheme], screenNames[screenOrientation], ""};
+  const char *const names[OPTION_ROW_COUNT] = {"COLORS", "SCREEN", "CREDITS", "BACK"};
+  const char *const values[OPTION_ROW_COUNT] = {themeNames[colorTheme], screenNames[screenOrientation], "", ""};
   drawMenuString("OPTIONS", MENU_LINE1_Y, MENU_COLOR1, MENU_COLOR2);
   for (int i = 0; i < OPTION_ROW_COUNT; i++)
   {
-    const int y = (160 + i * 100) / SCREEN_DIVISOR;
+    const int y = (130 + i * 90) / SCREEN_DIVISOR;
     const int c1 = i == optSel ? SELECTED_COLOR1 : MENU_COLOR1;
     const int c2 = i == optSel ? SELECTED_COLOR2 : MENU_COLOR2;
     drawStringBuf(names[i], 20 / SCREEN_DIVISOR, y, MENU_LETTER_SIZE, 2, c1, c2, buf, 0, true);
     drawStringBuf(values[i], 60 / SCREEN_DIVISOR, y + 44 / SCREEN_DIVISOR, MENU_LETTER_SIZE, 2, c1, c2, buf, 0, true);
+  }
+}
+
+// Credits, scrolled up the playfield. A line starting with '*' is a heading. The letters
+// have no lower case and no punctuation but . - +; at CREDITS_LETTER_SIZE a line holds 16.
+static const char *const kCredits[] = {
+    "*NOIZ2SA", "SEGA SATURN PORT", "",
+    "*ORIGINAL GAME", "KENTA CHO", "ABA GAMES", "COPYRIGHT 2002", "",
+    "*SATURN PORT", "WILLLL", "",
+    "*BULLETML", "KENTA CHO", "*LIBBULLETML", "SHINICHIRO.H", "",
+    "*BASED ON", "NOIZ2SA PC 0.51", "THE GP32 PORT", "COLORS OF THE", "NOIZ2SA PSP PORT", "",
+    "*SATURNRINGLIB", "REYEME", "ROBERTO DUARTE", "7SHADES", "WILLLL", "NEMESIS-SATURN", "JAE686",
+    "MIT LICENSE", "",
+    "*SGL", "SEGA", "",
+    "*SATURNMATHPP", "ROBERTO DUARTE", "MIT LICENSE", "",
+    "*TLSF ALLOCATOR", "MATTHEW CONTE", "BSD LICENSE", "",
+    "*PONESOUND DRIVER", "PONUT64", "",
+    "*PONESOUND-SRL", "*SMPC BACKUP", "*DECOMPRESSION", "MASCHINE", "MIT LICENSE", "",
+    "*MUSIC", "STAGES 1-5", "NOIZ2SA ORIGINAL", "", "STAGES 6-10", "NEON TECHNO", "DROZERIX", "",
+    "ABSOLUTE XTC", "M0D", "", "WILD PERSPECTIVE", "M0D", "", "BASSLINE TECHNO", "KATIE CADET", "",
+    "MECANUM", "OVERDRIVE", "DROZERIX", "", "SPECTRUM", "PEAK + DROZERIX", "", "TECHNOLOGICAL",
+    "MESSUP", "CENTURION OF WAR", "", "ZENOSTAR", "CENTURION OF WAR", "",
+    "PUBLIC DOMAIN", "AND CC0", "",
+    "*TOOLS", "GCC SH-2", "CMAKE", "MEDNAFEN", "LIBOPENMPT", "",
+    "*WITH THE HELP OF", "CLAUDE", "ANTHROPIC", "", "",
+    "THANK YOU", "FOR PLAYING",
+};
+static constexpr int kCreditsLines = sizeof(kCredits) / sizeof(kCredits[0]);
+#define CREDITS_LETTER_SIZE 12
+#define CREDITS_LINE_HEIGHT (48 / SCREEN_DIVISOR)
+
+/** @brief Draws the credits lines on screen, moved up by creditsScroll; starts again once
+ *  the last line has left the top. */
+static void drawCredits()
+{
+  const int advance = letterAdvance(CREDITS_LETTER_SIZE);
+  const int height = LAYER_HEIGHT + kCreditsLines * CREDITS_LINE_HEIGHT;
+  const int top = LAYER_HEIGHT - creditsScroll % height; // the first line starts below the screen
+  for (int i = 0; i < kCreditsLines; i++)
+  {
+    const int y = top + i * CREDITS_LINE_HEIGHT;
+    if (y < -CREDITS_LINE_HEIGHT || y > LAYER_HEIGHT + CREDITS_LINE_HEIGHT)
+      continue;
+    const char *str = kCredits[i];
+    const bool heading = str[0] == '*';
+    if (heading)
+      str++;
+    const int x = (LAYER_WIDTH - ((int)strlen(str) - 1) * advance) / 2;
+    drawStringBuf(str, x, y, CREDITS_LETTER_SIZE, 2, heading ? SELECTED_COLOR1 : MENU_COLOR1,
+                  heading ? SELECTED_COLOR2 : MENU_COLOR2, buf, 0);
   }
 }
 
@@ -537,6 +607,11 @@ static void drawBoxLetters(int i, int a, int b)
 void drawTitleMenu()
 {
   int i;
+  if (inCredits)
+  {
+    drawCredits();
+    return;
+  }
   if (inOptions)
   {
     drawOptionsMenu();
