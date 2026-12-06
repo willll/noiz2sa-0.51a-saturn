@@ -32,6 +32,9 @@ void drawBackground();
 void toggleBackgroundOutlines();
 /** @brief Reloads the background colours after colorTheme changed. */
 void reloadBackgroundColors();
+
+/** @brief Lays the background out for a screen orientation (screen.h) and redraws it. */
+void setBackgroundOrientation(int orientation);
 /** @brief Returns a debug bitmap hash for the background. */
 unsigned int getBackgroundDebugBitmapHash();
 /** @brief Returns the number of debug boards currently allocated. */

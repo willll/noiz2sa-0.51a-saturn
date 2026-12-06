@@ -13,7 +13,7 @@
 
 SRL::Types::HighColor color[256] = {SRL::Types::HighColor(0, 0, 0)};
 Uint8 colorDfs[256];
-int colorTheme = COLOR_THEME_PSP;
+int colorTheme = COLOR_THEME_ORIGINAL; // boot colours; Z or the options switch to PSP
 
 void initColorTable()
 {

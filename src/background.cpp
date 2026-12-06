@@ -28,15 +28,31 @@ static int backgroundLayerVramSize = 0;
 static bool sBgOutlineOnly = false; // boards drawn as outlines, no fill
 static constexpr int BACKGROUND_BITMAP_WIDTH = 512;
 static constexpr int BACKGROUND_BITMAP_HEIGHT = 256;
+
 static constexpr int BACKGROUND_SCREEN_X = (SCREEN_WIDTH - LAYER_WIDTH) / 2;
 
 // Double buffer inside the NBG0 bitmap, so the slave draws straight into VRAM with
-// no copy: window 0 sits behind the playfield, window 1 just right of the visible
-// area. Showing window 1 scrolls NBG0 by the gap; the rest of the line stays black.
-static constexpr int kBgWindowX[2] = {BACKGROUND_SCREEN_X, SCREEN_WIDTH};
-static_assert(kBgWindowX[1] + LAYER_WIDTH <= BACKGROUND_BITMAP_WIDTH, "background window 1 must fit in the NBG0 bitmap");
-static_assert(SCREEN_WIDTH + (kBgWindowX[1] - kBgWindowX[0]) - BACKGROUND_BITMAP_WIDTH <= kBgWindowX[0],
+// no copy. Normal: window 0 sits behind the playfield, window 1 just right of the
+// visible area; showing window 1 scrolls NBG0 by the gap, the rest of the line stays
+// black.
+static constexpr int kBgWindowXNormal[2] = {BACKGROUND_SCREEN_X, SCREEN_WIDTH};
+static_assert(kBgWindowXNormal[1] + LAYER_WIDTH <= BACKGROUND_BITMAP_WIDTH, "background window 1 must fit in the NBG0 bitmap");
+static_assert(SCREEN_WIDTH + (kBgWindowXNormal[1] - kBgWindowXNormal[0]) - BACKGROUND_BITMAP_WIDTH <= kBgWindowXNormal[0],
               "while window 1 is shown, the line wrapping round the bitmap must not reach window 0");
+// Tate: the picture is drawn already turned (the playfield's height x width), and
+// VDP2 enlarges NBG0 by TATE_SCALE_NUM / TATE_SCALE_DEN, so one window's width fills
+// the screen's. The two windows sit side by side; VDP2 window 0 limits NBG0 to the
+// playfield's place, so the rest of the bitmap never shows.
+static constexpr int kBgWindowXTate[2] = {0, BACKGROUND_BITMAP_WIDTH / 2};
+static_assert(kBgWindowXTate[1] + LAYER_HEIGHT <= BACKGROUND_BITMAP_WIDTH, "background window 1 must fit in the NBG0 bitmap");
+static_assert(SCREEN_WIDTH * TATE_SCALE_DEN / TATE_SCALE_NUM == LAYER_HEIGHT, "the screen must show one window's width");
+
+// Picture layout for sBgOrientation; changed only while the slave pipeline is stopped.
+static int sBgOrientation = NOIZ2SA_TATE; // set up by applyBackgroundOrientation()
+static int sBgWidth = LAYER_WIDTH;
+static int sBgHeight = LAYER_HEIGHT;
+static const int *sBgWindowX = kBgWindowXNormal;
+static constexpr int kBgMaxSide = LAYER_HEIGHT > LAYER_WIDTH ? LAYER_HEIGHT : LAYER_WIDTH;
 static int sBgFront = 0; ///< window NBG0 shows
 
 static int bdIdx;
@@ -123,6 +139,16 @@ static bool clipBackgroundRect(int centerX, int centerY, int width, int height, 
   return true;
 }
 
+/** @brief Tate: turns a playfield rectangle into the picture's orientation (as
+ *  playfieldToScene() in screen.cpp turns the playfield). */
+static inline void turnBackgroundRect(BackgroundRect *rc)
+{
+  if (sBgOrientation == TATE_CW)
+    *rc = BackgroundRect{rc->y, (int16_t)(LAYER_WIDTH - rc->x - rc->width), rc->height, rc->width};
+  else if (sBgOrientation == TATE_CCW)
+    *rc = BackgroundRect{(int16_t)(LAYER_HEIGHT - rc->y - rc->height), rc->x, rc->height, rc->width};
+}
+
 /** @brief Positions and clips every visible board rectangle, in drawing order.
  *  Done once per render: the divisions here used to be repeated for every band. */
 static int collectBackgroundRects(
@@ -159,6 +185,7 @@ static int collectBackgroundRects(
                 bd->height,
                 &rects[count]))
         {
+          turnBackgroundRect(&rects[count]);
           count++;
         }
       }
@@ -172,21 +199,21 @@ static int collectBackgroundRects(
 // its top or bottom border, so every other row reuses the previous one.
 static BackgroundRect sBgRects[kMaxBackgroundRects];
 static int sBgRectCount = 0;
-static int16_t sBgStartHead[LAYER_HEIGHT];        ///< first rectangle starting on this row, -1 none
+static int16_t sBgStartHead[kBgMaxSide];       ///< first rectangle starting on this row, -1 none
 static int16_t sBgNext[kMaxBackgroundRects];      ///< next rectangle starting on the same row
-static uint8_t sBgRowEvent[LAYER_HEIGHT];         ///< row differs from the row above
+static uint8_t sBgRowEvent[kBgMaxSide];        ///< row differs from the row above
 static int16_t sBgActive[2][kMaxBackgroundRects]; ///< rectangles covering the row, in drawing order
 static int sBgActiveSel = 0;
 static int sBgActiveCount = 0;
-alignas(4) static uint8_t sBgRow[LAYER_WIDTH];
-static_assert(LAYER_WIDTH % 16 == 0, "rows are copied four words at a time");
+alignas(4) static uint8_t sBgRow[kBgMaxSide];
+static_assert(LAYER_WIDTH % 16 == 0 && LAYER_HEIGHT % 16 == 0, "rows are copied four words at a time");
 
 /** @brief Collects the visible rectangles and indexes them by row for the row renderer. */
 static void prepareBackgroundRects(const Board *srcBoard, int srcBoardRepx, int srcBoardRepy,
                                    int srcBoardRepXn, int srcBoardRepYn)
 {
   sBgRectCount = collectBackgroundRects(srcBoard, srcBoardRepx, srcBoardRepy, srcBoardRepXn, srcBoardRepYn, sBgRects);
-  for (int y = 0; y < LAYER_HEIGHT; y++)
+  for (int y = 0; y < sBgHeight; y++)
   {
     sBgStartHead[y] = -1;
     sBgRowEvent[y] = 0;
@@ -201,7 +228,7 @@ static void prepareBackgroundRects(const Board *srcBoard, int srcBoardRepx, int 
     sBgRowEvent[top] = 1;
     sBgRowEvent[top + 1] = 1; // top border row -> inside rows
     sBgRowEvent[bottom] = 1;
-    if (bottom + 1 < LAYER_HEIGHT)
+    if (bottom + 1 < sBgHeight)
       sBgRowEvent[bottom + 1] = 1;
   }
   sBgRowEvent[0] = 1;
@@ -236,7 +263,7 @@ static void buildBackgroundRow(int y, bool outlineOnly)
   sBgActiveSel ^= 1;
   sBgActiveCount = n;
 
-  fillBackgroundSpan(sBgRow, LAYER_WIDTH, kBgPixelBase);
+  fillBackgroundSpan(sBgRow, sBgWidth, kBgPixelBase);
   for (int i = 0; i < n; i++)
   {
     const BackgroundRect &rc = sBgRects[out[i]];
@@ -259,14 +286,15 @@ static void buildBackgroundRow(int y, bool outlineOnly)
  *  Rows must be drawn in order after prepareBackgroundRects(). */
 static void renderBackgroundRows(int window, int y0, int y1, bool outlineOnly)
 {
-  uint8_t *const windowBase = (uint8_t *)backgroundLayerVram + kBgWindowX[window];
+  uint8_t *const windowBase = (uint8_t *)backgroundLayerVram + sBgWindowX[window];
+  const int words = sBgWidth / 4;
   for (int y = y0; y < y1; y++)
   {
     if (sBgRowEvent[y] != 0)
       buildBackgroundRow(y, outlineOnly);
     uint32_t *dst = (uint32_t *)(windowBase + y * BACKGROUND_BITMAP_WIDTH);
     const uint32_t *src = (const uint32_t *)sBgRow;
-    for (int i = 0; i < LAYER_WIDTH / 4; i += 4)
+    for (int i = 0; i < words; i += 4)
     {
       dst[i] = src[i];
       dst[i + 1] = src[i + 1];
@@ -280,17 +308,20 @@ static void renderBackgroundRows(int window, int y0, int y1, bool outlineOnly)
 static void renderBackgroundBitmap(int window)
 {
   prepareBackgroundRects(board, boardRepx, boardRepy, boardRepXn, boardRepYn);
-  renderBackgroundRows(window, 0, LAYER_HEIGHT, sBgOutlineOnly);
+  renderBackgroundRows(window, 0, sBgHeight, sBgOutlineOnly);
 }
 
 /** @brief Makes NBG0 show a window; SGL applies the scroll at the next VBlank. */
 static void showBackgroundWindow(int window)
 {
   sBgFront = window;
-  static SRL::Math::Types::Vector2D positions[2] = {
-      SRL::Math::Types::Vector2D(0.0, 0.0),
-      SRL::Math::Types::Vector2D((double)(kBgWindowX[1] - kBgWindowX[0]), 0.0)};
-  SRL::VDP2::NBG0::SetPosition(positions[window]);
+  // In bitmap pixels. Tate: the scroll wraps round the bitmap, so the picture starts
+  // TATE_MARGIN_X rows down.
+  SRL::Math::Types::Vector2D position = sBgOrientation == SCREEN_NORMAL
+      ? SRL::Math::Types::Vector2D(SRL::Math::Types::Fxp::Convert(sBgWindowX[window] - BACKGROUND_SCREEN_X), SRL::Math::Types::Fxp::Convert(0))
+      : SRL::Math::Types::Vector2D(SRL::Math::Types::Fxp::Convert(sBgWindowX[window]),
+                                   SRL::Math::Types::Fxp::Convert(BACKGROUND_BITMAP_HEIGHT - TATE_MARGIN_X));
+  SRL::VDP2::NBG0::SetPosition(position);
 }
 
 // SGL's slSynch() waits for the slave, so each slave run must stay short: one run
@@ -298,7 +329,7 @@ static void showBackgroundWindow(int window)
 // The collect run follows a flip, so the window being drawn is never on screen.
 static constexpr int kBgBands = 4;
 static constexpr int kBgCollectStep = 0; ///< steps 1..kBgBands draw band step-1
-static_assert(LAYER_HEIGHT % kBgBands == 0, "background bands must tile the layer");
+static_assert(LAYER_WIDTH % kBgBands == 0 && LAYER_HEIGHT % kBgBands == 0, "background bands must tile the layer");
 
 class BackgroundRenderTask : public SlaveTask
 {
@@ -342,7 +373,7 @@ protected:
     }
     else if (step >= 1 && step <= kBgBands)
     {
-      const int bandRows = LAYER_HEIGHT / kBgBands;
+      const int bandRows = sBgHeight / kBgBands;
       renderBackgroundRows(targetWindow, (step - 1) * bandRows, step * bandRows, outlineOnly);
     }
   }
@@ -375,6 +406,21 @@ static void loadBackgroundPalette()
   SRL::VDP2::NBG0::TilePalette.Load(paletteColors, 4);
 }
 
+/** @brief Sets the picture layout, zoom and window for sBgOrientation (pipeline stopped). */
+static void applyBackgroundOrientation()
+{
+  const bool tate = sBgOrientation != SCREEN_NORMAL;
+  sBgWidth = tate ? LAYER_HEIGHT : LAYER_WIDTH;
+  sBgHeight = tate ? LAYER_WIDTH : LAYER_HEIGHT;
+  sBgWindowX = tate ? kBgWindowXTate : kBgWindowXNormal;
+  // Coordinate increment below 1 enlarges: TATE_SCALE_NUM / TATE_SCALE_DEN.
+  const FIXED zoom = tate ? (FIXED)((TATE_SCALE_DEN << 16) / TATE_SCALE_NUM) : (FIXED)(1 << 16);
+  slZoomNbg0(zoom, zoom);
+  slScrWindowModeNbg0(tate ? win0_IN : 0);
+  // The other layout's pictures would show beside the playfield (normal mode).
+  SRL::VDP2::VRAM::Blank(backgroundLayerVram, backgroundLayerVramSize);
+}
+
 static void ensureBackgroundLayer()
 {
   if (backgroundLayerVram != nullptr)
@@ -384,7 +430,6 @@ static void ensureBackgroundLayer()
 
   SRL::Bitmap::BitmapInfo backgroundInfo(BACKGROUND_BITMAP_WIDTH, BACKGROUND_BITMAP_HEIGHT);
   backgroundInfo.ColorMode = SRL::CRAM::TextureColorMode::Paletted256;
-  SRL::Math::Types::Vector2D backgroundPosition(0.0, 0.0);
 
   // 512x256 8-bit = one 128 KB bank, 2 VRAM access cycles.
   backgroundLayerVramSize = BACKGROUND_BITMAP_WIDTH * BACKGROUND_BITMAP_HEIGHT;
@@ -413,9 +458,13 @@ static void ensureBackgroundLayer()
       BACKGROUND_BITMAP_HEIGHT);
 
   SRL::VDP2::NBG0::SetCellAddress(backgroundLayerVram, backgroundLayerVramSize);
-  SRL::VDP2::VRAM::Blank(backgroundLayerVram, backgroundLayerVramSize);
   SRL::VDP2::NBG0::Init(backgroundInfo);
-  SRL::VDP2::NBG0::SetPosition(backgroundPosition);
+  // NBG0 shows only where the tate playfield is (screen pixels, inclusive corners);
+  // the window is only switched on in tate, see applyBackgroundOrientation().
+  slScrWindow0(0, TATE_MARGIN_X * TATE_SCALE_NUM / TATE_SCALE_DEN, SCREEN_WIDTH - 1,
+               (TATE_MARGIN_X + LAYER_WIDTH) * TATE_SCALE_NUM / TATE_SCALE_DEN);
+  applyBackgroundOrientation();
+  showBackgroundWindow(0);
   SRL::VDP2::NBG0::TransparentDisable();
   SRL::VDP2::NBG0::SetPriority(SRL::VDP2::Priority::Layer2);
   SRL::VDP2::NBG0::ScrollEnable();
@@ -474,6 +523,19 @@ static void refreshBackgroundBitmap()
 {
   ensureBackgroundLayer();
   stopBackgroundPipeline();
+  renderBackgroundBitmap(sBgFront ^ 1);
+  showBackgroundWindow(sBgFront ^ 1);
+}
+
+void setBackgroundOrientation(int orientation)
+{
+  sBgOrientation = orientation;
+  if (backgroundLayerVram == nullptr)
+  {
+    return; // ensureBackgroundLayer() applies it
+  }
+  stopBackgroundPipeline();
+  applyBackgroundOrientation();
   renderBackgroundBitmap(sBgFront ^ 1);
   showBackgroundWindow(sBgFront ^ 1);
 }
@@ -703,11 +765,11 @@ unsigned int getBackgroundDebugBitmapHash()
 
   uint32_t hash = BACKGROUND_HASH_OFFSET;
   // Uncached: the slave also writes this VRAM.
-  const uintptr_t windowBase = ((uintptr_t)backgroundLayerVram | 0x20000000u) + kBgWindowX[sBgFront];
-  for (int y = 0; y < LAYER_HEIGHT; y++)
+  const uintptr_t windowBase = ((uintptr_t)backgroundLayerVram | 0x20000000u) + sBgWindowX[sBgFront];
+  for (int y = 0; y < sBgHeight; y++)
   {
     const volatile uint8_t *row = (const volatile uint8_t *)(windowBase + y * BACKGROUND_BITMAP_WIDTH);
-    for (int x = 0; x < LAYER_WIDTH; x++)
+    for (int x = 0; x < sBgWidth; x++)
     {
       hash = hashBackgroundByte(hash, row[x]);
     }

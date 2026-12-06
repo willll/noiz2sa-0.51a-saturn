@@ -282,7 +282,11 @@ static inline int SDL_SetColors(SRL_Surface* surface, SRL::Types::HighColor* col
     (void)surface; (void)colors; (void)firstcolor; (void)ncolors; return 0;
 }
 
-static inline int SDL_BlitSurface(SRL_Surface* src, SDL_Rect* srcrect, SRL_Surface* dst, SDL_Rect* dstrect) {
+/** @brief Uploads src's dirty rows and draws it at dstrect, or, when quad is given, onto
+ *  those 4 scene-coordinate corners (top-left, top-right, bottom-right, bottom-left). */
+static inline int SDL_BlitSurface(SRL_Surface* src, SDL_Rect* srcrect, SRL_Surface* dst, SDL_Rect* dstrect,
+                                  const SRL::Math::Types::Vector2D* quad = nullptr,
+                                  const SRL::Math::Types::Fxp depth = 500.0) {
     if (src == nullptr || dst == nullptr) {
         return -1;
     }
@@ -431,7 +435,7 @@ static inline int SDL_BlitSurface(SRL_Surface* src, SDL_Rect* srcrect, SRL_Surfa
     const SRL::Math::Types::Vector3D pos(
         SRL::Math::Types::Fxp::Convert(sceneX),
         SRL::Math::Types::Fxp::Convert(sceneY),
-        500.0);
+        depth);
 
     SRL::CRAM::Palette paletteOverride;
     SRL::CRAM::Palette* paletteOverridePtr = nullptr;
@@ -449,13 +453,16 @@ static inline int SDL_BlitSurface(SRL_Surface* src, SDL_Rect* srcrect, SRL_Surfa
     SRL::Scene2D::SetEffect(SRL::Scene2D::SpriteEffect::EnableECD, 0);
 
     const uint32_t drawStart = SDL_GetProfileMicros();
-    const int result = SRL::Scene2D::DrawSprite(
+    const bool drawn = quad != nullptr
+        ? SRL::Scene2D::DrawSprite((uint16_t)src->textureIndex, paletteOverridePtr, quad, pos.Z)
+        : SRL::Scene2D::DrawSprite(
                (uint16_t)src->textureIndex,
                paletteOverridePtr,
                pos,
                SRL::Math::Types::Angle::Zero(),
                SRL::Math::Types::Vector2D(1.0, 1.0),
-               SRL::Scene2D::ZoomPoint::UpperLeft) ? 0 : -1;
+               SRL::Scene2D::ZoomPoint::UpperLeft);
+    const int result = drawn ? 0 : -1;
     const uint32_t drawEnd = SDL_GetProfileMicros();
     sdl_blitDrawUs += (drawEnd - drawStart);
     
