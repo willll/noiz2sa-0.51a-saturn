@@ -602,12 +602,22 @@ void drawTitleMenu()
 
 static int goCnt;
 
+/** @brief Records the score and saves. At once when GAME OVER or STAGE CLEAR opens, as
+ *  players switch off there instead of picking QUIT; again on leaving if the score rose
+ *  meanwhile (bonus stars on STAGE CLEAR, shots still flying on GAME OVER). */
+static void saveHiScore()
+{
+  setHiScore();
+  savePreference();
+}
+
 void initGameoverAtr()
 {
   goCnt = 0;
   mnp = 0;
   SRL::Logger::LogDebug("[CDDA] initGameoverAtr: fadeMusic()");
-  fadeMusic();
+  fadeMusic(); // before the save: the music stops while it writes
+  saveHiScore();
 }
 
 void moveGameover()
@@ -615,8 +625,8 @@ void moveGameover()
   int btn = getButtonState();
   if (goCnt > 900 || (goCnt > 128 && mnp && (btn & PAD_BUTTON1)))
   {
-    setHiScore();
-    savePreference(); // players power off instead of picking QUIT
+    if (score > hiScore.stageScore[stage])
+      saveHiScore();
     initTitle();
     return;
   }
@@ -650,6 +660,7 @@ void initStageClearAtr()
   mnp = 0;
   SRL::Logger::LogDebug("[CDDA] initStageClearAtr: fadeMusic()");
   fadeMusic();
+  saveHiScore();
 }
 
 void moveStageClear()
@@ -657,8 +668,8 @@ void moveStageClear()
   int btn = getButtonState();
   if (scCnt > 900 || (scCnt > 128 && mnp && (btn & PAD_BUTTON1)))
   {
-    setHiScore();
-    savePreference(); // players power off instead of picking QUIT
+    if (score > hiScore.stageScore[stage])
+      saveHiScore();
     initTitle();
     return;
   }

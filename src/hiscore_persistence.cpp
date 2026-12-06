@@ -15,7 +15,6 @@ unsigned char kBackupFileName[13] = "NOIZ2SAHS";
 unsigned char kBackupComment[11] = "HISCORE";
 
 static Device *gBackupDevice = nullptr;
-static bool gBackupInitFailed = false;
 
 /** @brief Returns whether the specified backup device is mounted. */
 static bool isDeviceMounted(const BupDevice device)
@@ -26,11 +25,6 @@ static bool isDeviceMounted(const BupDevice device)
 /** @brief Returns the singleton backup device wrapper, creating it on demand. */
 static Device *getBackupDevice(bool allowInitialize)
 {
-  if (gBackupInitFailed)
-  {
-    return nullptr;
-  }
-
   if (!allowInitialize)
   {
     return gBackupDevice;
@@ -39,12 +33,6 @@ static Device *getBackupDevice(bool allowInitialize)
   if (gBackupDevice == nullptr)
   {
     gBackupDevice = new Device(kBackupFileName, kBackupComment, sizeof(HiScoreBackupData), English);
-    if (gBackupDevice == nullptr)
-    {
-      gBackupInitFailed = true;
-      SRL::Logger::LogWarning("[HISCORE] Failed to allocate backup device wrapper");
-      return nullptr;
-    }
     SRL::Logger::LogInfo("[HISCORE] BUP init=%d internal status=%d mounted=%d cartridge status=%d mounted=%d",
                          Device::Initialized ? 1 : 0,
                          Device::BupState[InternalMemoryBackup].Status, isDeviceMounted(InternalMemoryBackup) ? 1 : 0,
