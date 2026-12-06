@@ -975,18 +975,19 @@ static void initGameConfig()
 int tick = 0;
 int interval = INTERVAL_BASE;
 
-// Ticks every frame runs: SRL_FRAMERATE's 2 vblanks at full speed.
-static constexpr int kTicksPerFrame = 2;
+// Ticks every frame runs: one per vblank SRL_FRAMERATE holds a frame to (60 fps: 1).
+static constexpr int kTicksPerFrame = SRL_FRAMERATE < 0 ? -SRL_FRAMERATE : (SRL_FRAMERATE > 0 ? SRL_FRAMERATE : 1);
 static volatile uint32_t sVblankCount = 0;
 static void countVblank() { sVblankCount++; }
 
-/** @brief Game ticks to run before this frame's draw: always kTicksPerFrame, so the
- *  ship and bullets move the same distance every frame. Each tick costs `interval`
- *  vblank time (INTERVAL_BASE per vblank, 60 ticks/s at full speed). With many
- *  bullets `interval` grows (PC/GP32 slowdown): like the PC version, which ran one
- *  tick per drawn frame and drew fewer frames, the frame is held for extra vblanks
- *  instead of running fewer ticks, which moved everything unevenly. A frame that
- *  ran late does not catch up: the game slows down instead of bullets jumping ahead
+/** @brief Game ticks to run before this frame's draw: kTicksPerFrame, so the ship and
+ *  bullets move the same distance every frame. Each tick costs `interval` vblank time
+ *  (INTERVAL_BASE per vblank, 60 ticks/s at full speed). With many bullets `interval`
+ *  grows (PC/GP32 slowdown): like the PC version, which ran one tick per drawn frame
+ *  and drew fewer frames, the frame is held for extra vblanks instead of running fewer
+ *  ticks. At 60 fps a frame that ran a vblank late runs one tick more, so the game
+ *  keeps its speed (the PC version caught up to 5 frames). Later than that, or at
+ *  30 fps, it does not catch up: the game slows down instead of bullets jumping ahead
  *  of the ship, so bullet walls stay dodgeable. */
 static int gameTicksDue()
 {
@@ -1001,8 +1002,16 @@ static int gameTicksDue()
     if (sPending >= cost)
       break;
   }
-  sPending = sPending >= cost + (uint32_t)interval ? 0 : sPending - cost;
-  return kTicksPerFrame;
+  int ticks = kTicksPerFrame;
+  sPending -= cost;
+  if (kTicksPerFrame == 1 && sPending >= cost)
+  {
+    ticks++;
+    sPending -= cost;
+  }
+  if (sPending >= (uint32_t)interval)
+    sPending = 0;
+  return ticks;
 }
 static uint32_t gFpsTimes100 = 0;
 static uint32_t gLastDisplayedFpsTimes100 = 0xFFFFFFFFu;
@@ -1052,7 +1061,7 @@ struct PerfTraceWindow {
 
 static PerfTraceWindow gPerfTraceWindow{};
 static constexpr uint32_t kPerfTraceWindowFrames = 60u;
-static constexpr uint32_t kTargetFps = 30u;
+static constexpr uint32_t kTargetFps = 60u / kTicksPerFrame;
 static constexpr uint32_t kTargetFrameBudgetUs = 1000000u / kTargetFps;
 
 static inline void setDebugHudColorRed()
@@ -1831,8 +1840,9 @@ int main()
     // Bypass synchronized frame swap/wait path for max throughput.
     // Keep input polling active so controls still update.
     SRL::Input::Management::RefreshPeripherals();
+    startPlayfieldPrep(); // copies the frame to VRAM
   #else
-    // SGL holds each frame to at least 2 vblanks (SRL_FRAMERATE); gameTicksDue() keeps game speed.
+    // SGL holds each frame to at least SRL_FRAMERATE vblanks; gameTicksDue() keeps game speed.
     {
     #if HW_DEBUG || NOIZ2SA_LOG_TO_DEV_CART
       setDiagPhase(3u); // pre-sync wait
@@ -1887,17 +1897,7 @@ int main()
         (unsigned long)SRL::Memory::HighWorkRam::GetFreeSpace());
       }
     #else
-      SRL::Logger::LogDebug(
-          "[SYNC_TRACE] before soundTick status=%d tick=%d hwfree=%lu",
-          status,
-          tick,
-          (unsigned long)SRL::Memory::HighWorkRam::GetFreeSpace());
       soundTick(); // Pump M68K driver every frame
-      SRL::Logger::LogDebug(
-          "[SYNC_TRACE] after soundTick status=%d tick=%d hwfree=%lu",
-          status,
-          tick,
-          (unsigned long)SRL::Memory::HighWorkRam::GetFreeSpace());
     #endif
     }
   #endif

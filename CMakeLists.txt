@@ -62,9 +62,9 @@ set(SRL_MAX_CD_RETRIES "5" CACHE STRING "Maximum CD retries" FORCE)
 
 # Display configuration
 option(SRL_HIGH_RES "Enable high resolution mode" OFF)
-# -2: at least 2 vblanks per frame (30 fps cap; slower frames are not held to 20).
-# Game speed does not depend on it: each frame runs the ticks due (60 per second, at most 2 per frame).
-set(SRL_FRAMERATE "-2" CACHE STRING "VBlanks per frame: N fixed, -N at least N, 0 = every vblank")
+# -1: at least 1 vblank per frame (60 fps cap; a slower frame is not held to 30).
+# -2 caps at 30 fps. Each frame runs one game tick per vblank of the cap (see gameTicksDue()).
+set(SRL_FRAMERATE "-1" CACHE STRING "VBlanks per frame: N fixed, -N at least N, 0 = every vblank")
 set(SRL_MODE "NTSC" CACHE STRING "Video mode: NTSC or PAL")
 
 # Memory configuration

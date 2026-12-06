@@ -382,106 +382,59 @@ static void uploadPanelBitmapRegion(const Canvas::Pixel *src, const SDL_Rect &di
   gScreenVdpPerfStats.panelUploadBytes += copyBytes;
 }
 
-/** @brief Uploads one dirty playfield region to the playfield layer. */
-static void uploadPlayfieldBitmapRegion(const Canvas::Pixel *src, const SDL_Rect &dirtyRect)
+// SCU DMA channel 0 copies buf to the playfield layer in the background (SGL's vblank
+// code uses channels 1 and 2). The CPU copy cost ~5 ms a frame, so it ran every other
+// frame. Indirect mode: one table entry per row, as the layer rows are 512 bytes apart.
+struct ScuDmaRow
 {
+  uint32_t count;
+  uint32_t dst;
+  uint32_t src; // bit 31 ends the table
+};
+// Aligned to its size rounded up to a power of two, the safe placement for SCU indirect tables.
+alignas(4096) static ScuDmaRow sPlayfieldDmaTable[LAYER_HEIGHT];
+static_assert(sizeof(sPlayfieldDmaTable) <= 4096, "the DMA table must fit its alignment");
+static bool sPlayfieldDmaQueued = false; ///< flipScreen(): buf holds a frame to copy
 
-  if (panelLayerVram == nullptr || src == nullptr)
+static volatile uint32_t *const kScuDma0 = reinterpret_cast<volatile uint32_t *>(0x25FE0000);
+static volatile uint32_t *const kScuDmaStatus = reinterpret_cast<volatile uint32_t *>(0x25FE007C);
+static constexpr uint32_t kScuDma0Busy = 0x10030u; // what SGL's DMA_ScuMemCopy waits on
+
+/** @brief Waits until the playfield copy has read all of buf (either CPU). */
+static void waitPlayfieldDma()
+{
+  while ((*kScuDmaStatus & kScuDma0Busy) != 0u)
+  {
+  }
+}
+
+/** @brief Starts copying the frame in buf to the playfield layer, if flipScreen() queued one. */
+static void startPlayfieldDma()
+{
+  if (!sPlayfieldDmaQueued || panelLayerVram == nullptr)
   {
     return;
   }
+  sPlayfieldDmaQueued = false;
+  waitPlayfieldDma();
 
-  // The slave draws the bonus stars into buf; drop any copy of it in this CPU's
-  // cache so the copy below reads RAM.
-  purgeCpuCache();
-
-#if NOIZ2SA_PERF_MODE
-  // Force VRAM clear for playfield region before every upload in perf mode
-  SRL::VDP2::VRAM::Blank(panelLayerVram, panelLayerVramSize);
-#endif
-
-  int srcX = dirtyRect.x;
-  int srcY = dirtyRect.y;
-  int copyW = dirtyRect.w;
-  int copyH = dirtyRect.h;
-
-  if (copyW <= 0 || copyH <= 0)
+  const uint32_t src = reinterpret_cast<uint32_t>(buf);
+  const uint32_t dst = reinterpret_cast<uint32_t>(panelLayerVram) + PANEL_LAYER_PLAYFIELD_X;
+  for (int y = 0; y < LAYER_HEIGHT; y++)
   {
-    return;
+    sPlayfieldDmaTable[y].count = LAYER_WIDTH;
+    sPlayfieldDmaTable[y].dst = dst + y * PANEL_LAYER_WIDTH;
+    sPlayfieldDmaTable[y].src = src + y * LAYER_WIDTH;
   }
+  sPlayfieldDmaTable[LAYER_HEIGHT - 1].src |= 0x80000000u;
 
-  if (srcX < 0)
-  {
-    copyW += srcX;
-    srcX = 0;
-  }
-  if (srcY < 0)
-  {
-    copyH += srcY;
-    srcY = 0;
-  }
-
-  if (srcX >= LAYER_WIDTH || srcY >= LAYER_HEIGHT)
-  {
-    return;
-  }
-
-  if (srcX + copyW > LAYER_WIDTH)
-  {
-    copyW = LAYER_WIDTH - srcX;
-  }
-  if (srcY + copyH > LAYER_HEIGHT)
-  {
-    copyH = LAYER_HEIGHT - srcY;
-  }
-
-  if (copyW <= 0 || copyH <= 0)
-  {
-    return;
-  }
-
-  int dstStartX = PANEL_LAYER_PLAYFIELD_X + srcX;
-  if (dstStartX < 0 || dstStartX >= PANEL_LAYER_WIDTH)
-  {
-    return;
-  }
-  if (dstStartX + copyW > PANEL_LAYER_WIDTH)
-  {
-    copyW = PANEL_LAYER_WIDTH - dstStartX;
-  }
-
-  if (copyW <= 0)
-  {
-    return;
-  }
-
-  const uint8_t *srcRow = src + srcX + (srcY * LAYER_WIDTH);
-  uint8_t *dstRow = (uint8_t *)panelLayerVram + dstStartX + (srcY * PANEL_LAYER_WIDTH);
-  const uint32_t copyBytes = (uint32_t)copyW * (uint32_t)copyH;
-  const uint32_t uploadStartUs = SDL_GetProfileMicros();
-  const bool srcInHwram = ((((uintptr_t)srcRow) & 0xFF000000u) == 0x06000000u);
-
-  for (int row = 0; row < copyH; row++)
-  {
-    if (srcInHwram)
-    {
-      // SH-2 DMAC path is unstable with HWRAM source on real hardware; use CPU copy.
-      memcpy(dstRow, srcRow, (size_t)copyW);
-    }
-    else
-    {
-      slDMACopy((void *)srcRow, dstRow, copyW);
-    }
-    srcRow += LAYER_WIDTH;
-    dstRow += PANEL_LAYER_WIDTH;
-  }
-  if (!srcInHwram)
-  {
-    slDMAWait();
-  }
-
-  gScreenVdpPerfStats.playfieldUploadUs += SDL_GetProfileMicros() - uploadStartUs;
-  gScreenVdpPerfStats.playfieldUploadBytes += copyBytes;
+  // Registers as SGL's DMA_ScuMemCopy sets them: read +4, write +2 (B-bus), start now.
+  kScuDma0[4] = 0u;                                                      // D0EN
+  kScuDma0[1] = reinterpret_cast<uint32_t>(sPlayfieldDmaTable);          // D0W: table
+  kScuDma0[3] = 0x101u;                                                  // D0AD
+  kScuDma0[5] = 0x01000007u;                                             // D0MD: indirect
+  kScuDma0[4] = 0x101u;                                                  // D0EN: go
+  gScreenVdpPerfStats.playfieldUploadBytes += LAYER_WIDTH * LAYER_HEIGHT;
 }
 
 /** @brief Refreshes the panel layers if they are marked dirty. */
@@ -502,35 +455,23 @@ static bool refreshPanelLayer()
     return false;
   }
 
-  // Iter G: Skip playfield upload every other frame to halve DMA cost (~8ms → ~4ms avg).
-  // Bullet/foe pixel positions are 1 frame stale on skipped frames. VDP1 hw-lines
-  // still update every frame. Acceptable at 25 FPS (1 frame = 40ms lag for box positions).
-  static uint8_t sPlayfieldUploadSkip = 0u;
-  const bool skipPlayfield = ((sPlayfieldUploadSkip & 1u) != 0u);
-  sPlayfieldUploadSkip++;
+  // The panels are uploaded every other frame: the score lags at most one frame.
+  static uint8_t sPanelUploadParity = 0u;
+  const bool panelFrame = ((sPanelUploadParity & 1u) != 0u);
+  sPanelUploadParity++;
 
   bool uploaded = false;
 
   if (layer->dirty)
   {
-    if (!skipPlayfield)
-    {
-      SDL_Rect dirtyRect;
-      dirtyRect.x = layer->dirtyX1;
-      dirtyRect.y = layer->dirtyY1;
-      dirtyRect.w = layer->dirtyX2 - layer->dirtyX1;
-      dirtyRect.h = layer->dirtyY2 - layer->dirtyY1;
-      uploadPlayfieldBitmapRegion(buf, dirtyRect);
-      uploaded = true;
-    }
+    sPlayfieldDmaQueued = true; // copied by SCU DMA after the sync: see startPlayfieldDma()
+    uploaded = true;
     SDL_ClearDirtyRect(layer);
   }
 
   if (lpanel->dirty)
   {
-    // Iter K: Interleave panel upload with playfield — upload on odd frames (when PF is skipped).
-    // Score display lags by at most 1 frame — imperceptible.
-    if (skipPlayfield)
+    if (panelFrame)
     {
       SDL_Rect dirtyRect;
       dirtyRect.x = lpanel->dirtyX1;
@@ -545,8 +486,7 @@ static bool refreshPanelLayer()
 
   if (rpanel->dirty)
   {
-    // Iter K: Same interleaving for right panel.
-    if (skipPlayfield)
+    if (panelFrame)
     {
       SDL_Rect dirtyRect;
       dirtyRect.x = rpanel->dirtyX1;
@@ -1010,6 +950,7 @@ static void fadeTrailIntoBuf()
 /** @brief Gives buf its start-of-frame contents: the faded trails, or nothing. */
 static void preparePlayfield()
 {
+  waitPlayfieldDma(); // the last frame is still being copied out of buf
 #if NOIZ2SA_ENABLE_SMOKE
   fadeTrailIntoBuf();
 #else
@@ -1047,6 +988,7 @@ static bool sPlayfieldPrepPending = false;
 
 void startPlayfieldPrep()
 {
+  startPlayfieldDma(); // before the slave clears buf: it waits for the copy
   if (sPlayfieldPrepPending || buf == nullptr || l1buf == nullptr)
   {
     return;
