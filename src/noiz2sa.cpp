@@ -68,38 +68,50 @@ static void applyBulletMlRuntimeAllocPolicy(bool enabled, const char* phase)
 // Gameplay must not touch the heap: BulletML takes everything from pools filled at boot
 // and only falls back to the heap when a pool runs dry. These counters see every such
 // fallback; tools/test_hardware_full.sh fails on the RUNTIME ALLOC line.
-static std::size_t bulletMlHeapAllocCalls()
+struct BulletMlHeapAllocs
 {
-  std::size_t objects = 0, arrays = 0, frees = 0;
-  getBulletMlRuntimeObjectCallCounts(objects, frees);
-  getBulletMlRuntimeArrayCallCounts(arrays, frees);
+  std::size_t objects, arrays, runnerObjects, runnerArrays;
+  std::size_t total() const { return objects + arrays + runnerObjects + runnerArrays; }
+};
+static BulletMlHeapAllocs bulletMlHeapAllocCalls()
+{
+  BulletMlHeapAllocs a = {};
+  std::size_t frees = 0;
+  getBulletMlRuntimeObjectCallCounts(a.objects, frees);
+  getBulletMlRuntimeArrayCallCounts(a.arrays, frees);
   const auto &runner = bulletml_runner_trace::stats();
-  return objects + arrays + runner.objectAllocCalls + runner.arrayAllocCalls;
+  a.runnerObjects = runner.objectAllocCalls;
+  a.runnerArrays = runner.arrayAllocCalls;
+  return a;
 }
 
 static bool sAllocBaselineSet = false;
-static std::size_t sAllocBaseline = 0;
+static BulletMlHeapAllocs sAllocBaseline = {};
 
-/** @brief Starts the gameplay allocation check (end of initGame()). */
+/** @brief Snapshots the BulletML heap allocation count at the start of a game. */
 static void captureAllocBaseline()
 {
   sAllocBaseline = bulletMlHeapAllocCalls();
   sAllocBaselineSet = true;
-  SRL::Logger::LogInfo("[ALLOC_STRESS] baseline captured bulletml_heap_allocs=%lu", (unsigned long)sAllocBaseline);
+  SRL::Logger::LogInfo("[ALLOC_STRESS] baseline captured bulletml_heap_allocs=%lu", (unsigned long)sAllocBaseline.total());
 }
 
-/** @brief Once per frame: reports BulletML heap allocations since the last check. */
+/** @brief Once per frame: reports BulletML heap allocations since the last check, by pool. */
 static void checkRuntimeAllocs()
 {
   if (!sAllocBaselineSet)
   {
     return;
   }
-  const std::size_t now = bulletMlHeapAllocCalls();
-  if (now != sAllocBaseline)
+  const BulletMlHeapAllocs now = bulletMlHeapAllocCalls();
+  if (now.total() != sAllocBaseline.total())
   {
-    SRL::Logger::LogWarning("[ALLOC_STRESS] RUNTIME ALLOC DURING GAMEPLAY: +%lu BulletML heap allocs (pool empty) status=%d tick=%d",
-                            (unsigned long)(now - sAllocBaseline), status, tick);
+    SRL::Logger::LogWarning("[ALLOC_STRESS] RUNTIME ALLOC DURING GAMEPLAY: +%lu BulletML heap allocs (pool empty: objects +%lu arrays +%lu runner objects +%lu runner arrays +%lu) status=%d tick=%d",
+                            (unsigned long)(now.total() - sAllocBaseline.total()),
+                            (unsigned long)(now.objects - sAllocBaseline.objects),
+                            (unsigned long)(now.arrays - sAllocBaseline.arrays),
+                            (unsigned long)(now.runnerObjects - sAllocBaseline.runnerObjects),
+                            (unsigned long)(now.runnerArrays - sAllocBaseline.runnerArrays), status, tick);
     sAllocBaseline = now;
   }
 }
@@ -963,31 +975,34 @@ static void initGameConfig()
 int tick = 0;
 int interval = INTERVAL_BASE;
 
-// Ticks one frame may run: SRL_FRAMERATE's 2 vblanks at full speed.
-static constexpr int kMaxTicksPerFrame = 2;
+// Ticks every frame runs: SRL_FRAMERATE's 2 vblanks at full speed.
+static constexpr int kTicksPerFrame = 2;
 static volatile uint32_t sVblankCount = 0;
 static void countVblank() { sVblankCount++; }
 
-/** @brief Game ticks to run before this frame's draw. As on GP32, one per vblank
- *  (60/s), each costing `interval` (PC/GP32 slowdown with many bullets). Counting
- *  vblanks keeps 2 ticks every 30 fps frame, so bullets move evenly. A slower
- *  frame still runs at most 2 and drops the rest: the game slows down instead of
- *  bullets jumping ahead of the ship, so bullet walls stay dodgeable. */
+/** @brief Game ticks to run before this frame's draw: always kTicksPerFrame, so the
+ *  ship and bullets move the same distance every frame. Each tick costs `interval`
+ *  vblank time (INTERVAL_BASE per vblank, 60 ticks/s at full speed). With many
+ *  bullets `interval` grows (PC/GP32 slowdown): like the PC version, which ran one
+ *  tick per drawn frame and drew fewer frames, the frame is held for extra vblanks
+ *  instead of running fewer ticks, which moved everything unevenly. A frame that
+ *  ran late does not catch up: the game slows down instead of bullets jumping ahead
+ *  of the ship, so bullet walls stay dodgeable. */
 static int gameTicksDue()
 {
   static uint32_t sLastVblank = 0;
   static uint32_t sPending = 0;
-  const uint32_t now = sVblankCount;
-  sPending += (now - sLastVblank) * INTERVAL_BASE;
-  sLastVblank = now;
-  const int ticks = (int)(sPending / (uint32_t)interval);
-  if (ticks > kMaxTicksPerFrame)
+  const uint32_t cost = (uint32_t)(kTicksPerFrame * interval);
+  for (;;)
   {
-    sPending = 0;
-    return kMaxTicksPerFrame;
+    const uint32_t now = sVblankCount;
+    sPending += (now - sLastVblank) * INTERVAL_BASE;
+    sLastVblank = now;
+    if (sPending >= cost)
+      break;
   }
-  sPending -= (uint32_t)(ticks * interval);
-  return ticks;
+  sPending = sPending >= cost + (uint32_t)interval ? 0 : sPending - cost;
+  return kTicksPerFrame;
 }
 static uint32_t gFpsTimes100 = 0;
 static uint32_t gLastDisplayedFpsTimes100 = 0xFFFFFFFFu;
@@ -1495,7 +1510,8 @@ int main()
   // can run with startup-only allocation policy enabled.
   {
     // 64: stage 6 ran more than 32 at once and fell back to the heap (2026-10-31).
-    const uint16_t statePreallocCount = 64u;
+    // 128: stage 12 with the ship moving still ran dry once at 64 (2026-12-05).
+    const uint16_t statePreallocCount = 128u;
     // Buckets are indexed by (capacity/4)-1, i.e. capacities 4,8,12,...,32.
     // Every bucket needs some coverage: a bucket left at 0 means any
     // node/parameter array landing in that size class can never be created
@@ -1503,8 +1519,8 @@ int main()
     // off for larger capacities since most BulletML fire/action nodes have
     // few children/params; total reserved LWRAM for both arrays combined is
     // only a few KB.
-    const uint16_t nodeArrayPreallocCounts[8] = {64u, 16u, 8u, 8u, 4u, 4u, 2u, 2u};
-    const uint16_t parameterArrayPreallocCounts[8] = {64u, 16u, 8u, 4u, 2u, 2u, 1u, 1u};
+    const uint16_t nodeArrayPreallocCounts[8] = {128u, 32u, 16u, 16u, 8u, 8u, 4u, 4u};
+    const uint16_t parameterArrayPreallocCounts[8] = {128u, 32u, 16u, 8u, 4u, 4u, 2u, 2u};
 
     const bool preallocOk = preallocateBulletMlStatePools(statePreallocCount,
                                                            nodeArrayPreallocCounts,
