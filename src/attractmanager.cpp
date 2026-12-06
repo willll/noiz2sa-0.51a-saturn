@@ -56,6 +56,8 @@ static void initHiScore()
     hiScore.stageScore[i + STAGE_NUM] = DEFAULT_HISCORE;
   }
   hiScore.stage = 0;
+  hiScore.colorTheme = colorTheme;
+  hiScore.screenOrientation = screenOrientation;
 }
 
 // Load preference: the defaults, replaced by the backup-memory save if there is one.
@@ -66,11 +68,22 @@ void loadPreference()
   // Not in HW_DEBUG: intermittent backup bus issues can stall that soak build at boot.
   loadHiScorePersistence(&hiScore); // a failed load leaves the defaults untouched
 #endif
+  // Saved options; a save without them (-1) or a damaged value keeps the defaults.
+  static_assert(COLOR_THEME_COUNT == 2, "toggleColorTheme() only reaches the other theme");
+  if (hiScore.colorTheme >= 0 && hiScore.colorTheme < COLOR_THEME_COUNT && hiScore.colorTheme != colorTheme)
+    toggleColorTheme();
+  if (hiScore.screenOrientation >= 0 && hiScore.screenOrientation < SCREEN_ORIENTATION_COUNT &&
+      hiScore.screenOrientation != screenOrientation)
+    setScreenOrientation(hiScore.screenOrientation);
+  SRL::Logger::LogInfo("[HISCORE] options: saved colorTheme=%d screenOrientation=%d, using %d %d",
+                       hiScore.colorTheme, hiScore.screenOrientation, colorTheme, screenOrientation);
 }
 
 // Save preference.
 void savePreference()
 {
+  hiScore.colorTheme = colorTheme;
+  hiScore.screenOrientation = screenOrientation;
 #if HW_DEBUG
   return;
 #else
@@ -391,7 +404,11 @@ static void moveOptionsMenu(int p, int btn)
   else if (btn & PAD_BUTTON1)
   {
     if (optSel == OPTION_BACK)
+    {
       inOptions = false;
+      if (colorTheme != hiScore.colorTheme || screenOrientation != hiScore.screenOrientation)
+        savePreference(); // only when an option changed: saving takes a moment
+    }
     else
       changeOption(1);
     mnp = 0;

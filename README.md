@@ -36,7 +36,7 @@ Sources:
 - A or B: Fire (in game), confirm/start stage (title), skip the game-over and stage-clear screens
 - L or R: Slow down the ship (hold)
 - X / Y: Sound-effect volume down / up (not saved)
-- Z: Colours: the original colours (at boot), or the blue theme of the NOIZ2SA PSP port (not saved)
+- Z: Colours: the original colours, or the blue theme of the NOIZ2SA PSP port (kept at the next save of the options or hi-scores)
 - C: Background boards filled or outlines only (not saved)
 - START: Pause / resume during gameplay
 
@@ -45,8 +45,10 @@ Notes:
 - Pause is toggled with START only while in-game.
 - The OP box on the title menu (right of QUIT) opens the options: colours (PSP or
   original) and screen orientation (normal, tate clockwise, tate anticlockwise).
-  Up / down picks an option, left / right or A / B changes it, BACK returns. Options
-  are not saved.
+  Up / down picks an option, left / right or A / B changes it, BACK returns. When an
+  option changed, BACK saves the options to backup memory with the hi-scores, and they
+  are used again at the next boot. Saves from older versions keep their hi-scores and
+  start with the default options (original colours, normal screen).
 - X, Y, Z and C work on every screen, including the title and pause.
 - The legacy PC controls listed later in this README are kept for historical reference.
 
@@ -102,10 +104,10 @@ TATE CW (TV turned clockwise) or TATE CCW (anticlockwise) in the title menu's op
 and the side panels (score, stage, lives) are shown at half size over its edges, as
 in normal mode.
 
-A build can also start in tate:
+A build can also start in tate when no options are saved yet:
 
 ```bash
-cmake -B build -DNOIZ2SA_TATE=1   # boot orientation: 1 = TV turned clockwise, 2 = anticlockwise, 0 = normal
+cmake -B build -DNOIZ2SA_TATE=1   # default orientation: 1 = TV turned clockwise, 2 = anticlockwise, 0 = normal
 cmake --build build
 ```
 

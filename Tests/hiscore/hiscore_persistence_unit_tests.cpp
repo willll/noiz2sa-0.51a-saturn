@@ -45,6 +45,8 @@ static HiScore makeSampleHiScore()
     }
   }
   hi.stage = 7;
+  hi.colorTheme = 1;
+  hi.screenOrientation = 2;
   return hi;
 }
 
@@ -69,6 +71,8 @@ static void test_encode_then_decode_round_trip()
     }
   }
   EXPECT_EQ(decoded.stage, original.stage);
+  EXPECT_EQ(decoded.colorTheme, original.colorTheme);
+  EXPECT_EQ(decoded.screenOrientation, original.screenOrientation);
 }
 
 static void test_decode_rejects_version_mismatch()
@@ -123,6 +127,11 @@ static void test_binary_layout_matches_gp32_sequence()
   }
 
   EXPECT_EQ(words[index++], original.stage);
+  // Saves from before the options end here; the loader accepts that size too.
+  EXPECT_EQ((unsigned)(index * sizeof(int32_t)), kHiScoreBackupSizeNoOptions);
+  EXPECT_EQ(words[index++], original.colorTheme);
+  EXPECT_EQ(words[index++], original.screenOrientation);
+  EXPECT_EQ((unsigned)(index * sizeof(int32_t)), (unsigned)sizeof(HiScoreBackupData));
 }
 
 extern "C" int logic_test_main()
