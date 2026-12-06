@@ -24,7 +24,7 @@
 static int useAudio = 0;
 static int sfxVolume = 7; // Ponesound PCM volume, 0 (mute) to 7
 
-#define MUSIC_NUM 7
+#define MUSIC_NUM (EXTRA_MUSIC_FIRST + EXTRA_MUSIC_NUM)
 
 // Track numbers follow the order of cd/music/tracklist.
 const uint8_t musicTrackMap[MUSIC_NUM] = {
@@ -34,7 +34,16 @@ const uint8_t musicTrackMap[MUSIC_NUM] = {
   5,  // stg3 -> Track 5
   6,  // stg4 -> Track 6
   7,  // stg5 -> Track 7
-  8   // stg00 -> Track 8
+  8,  // stg00 -> Track 8
+  // Free tracks (public domain / CC0, see cd/music/CREDITS.md), stages 6-10 pick one at random.
+  9,  // neon_techno
+  10, // absolute_xtc
+  11, // bassline_techno
+  12, // wild_perspective
+  13, // mecanum_overdrive
+  14, // spectrum
+  15, // technological_messup
+  16  // zenostar
 };
 
 #define CHUNK_NUM 7

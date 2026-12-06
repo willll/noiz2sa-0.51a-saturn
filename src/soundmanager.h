@@ -17,6 +17,9 @@ void loadSounds();
  * @param idx Track index.
  */
 void playMusic(int idx);
+/** Music indices of the free tracks stages 6-10 play at random (after the original seven). */
+#define EXTRA_MUSIC_FIRST 7
+#define EXTRA_MUSIC_NUM 8
 /** @brief Preloads deferred PCM chunks immediately to avoid CDDA interruption by runtime CD data reads. */
 void preloadChunksNow();
 /** @brief Fades out the currently playing music. */
