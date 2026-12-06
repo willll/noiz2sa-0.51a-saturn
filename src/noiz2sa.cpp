@@ -854,14 +854,18 @@ static void draw()
     setDiagPhase(41u);
     traceDraw(gDrawPhaseTimings.background, []() { drawBackground(); });
     setDiagPhase(42u);
-    traceDraw(gDrawPhaseTimings.foes, []() { drawFoes(); });
-    setDiagPhase(43u);
-    traceDraw(gDrawPhaseTimings.bulletsWake, []() { drawBulletsWake(); });
+    if (!creditsShown()) // VDP1 enemies would pass over the credits panel
+    {
+      traceDraw(gDrawPhaseTimings.foes, []() { drawFoes(); });
+      setDiagPhase(43u);
+      traceDraw(gDrawPhaseTimings.bulletsWake, []() { drawBulletsWake(); });
+    }
     setDiagPhase(44u);
     traceDraw(gDrawPhaseTimings.blend, []() { saveTrailLayer(); markPlayfieldDirty(); });
     // Draw foreground.
     setDiagPhase(45u);
-    traceDraw(gDrawPhaseTimings.bullets, []() { drawBullets(); });
+    if (!creditsShown())
+      traceDraw(gDrawPhaseTimings.bullets, []() { drawBullets(); });
     setDiagPhase(46u);
     traceDraw(gDrawPhaseTimings.score, []() { drawScore(); });
     setDiagPhase(47u);
