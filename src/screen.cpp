@@ -384,7 +384,8 @@ static void uploadPanelBitmapRegion(const Canvas::Pixel *src, const SDL_Rect &di
 
 // SCU DMA channel 0 copies buf to the playfield layer in the background (SGL's vblank
 // code uses channels 1 and 2). The CPU copy cost ~5 ms a frame, so it ran every other
-// frame. Indirect mode: one table entry per row, as the layer rows are 512 bytes apart.
+// frame. Indirect mode: one table entry per row, as the layer rows are 512 bytes apart
+// (in tate the VDP1 texture's rows are contiguous: same table, other row spacing).
 struct ScuDmaRow
 {
   uint32_t count;
@@ -408,22 +409,16 @@ static void waitPlayfieldDma()
   }
 }
 
-/** @brief Starts copying the frame in buf to the playfield layer, if flipScreen() queued one. */
-static void startPlayfieldDma()
+/** @brief Starts copying buf to dst (B-bus VRAM), whose rows are rowBytes apart. */
+static void startBufDma(const uint32_t dst, const uint32_t rowBytes)
 {
-  if (!sPlayfieldDmaQueued || panelLayerVram == nullptr)
-  {
-    return;
-  }
-  sPlayfieldDmaQueued = false;
   waitPlayfieldDma();
 
   const uint32_t src = reinterpret_cast<uint32_t>(buf);
-  const uint32_t dst = reinterpret_cast<uint32_t>(panelLayerVram) + PANEL_LAYER_PLAYFIELD_X;
   for (int y = 0; y < LAYER_HEIGHT; y++)
   {
     sPlayfieldDmaTable[y].count = LAYER_WIDTH;
-    sPlayfieldDmaTable[y].dst = dst + y * PANEL_LAYER_WIDTH;
+    sPlayfieldDmaTable[y].dst = dst + y * rowBytes;
     sPlayfieldDmaTable[y].src = src + y * LAYER_WIDTH;
   }
   sPlayfieldDmaTable[LAYER_HEIGHT - 1].src |= 0x80000000u;
@@ -435,6 +430,17 @@ static void startPlayfieldDma()
   kScuDma0[5] = 0x01000007u;                                             // D0MD: indirect
   kScuDma0[4] = 0x101u;                                                  // D0EN: go
   gScreenVdpPerfStats.playfieldUploadBytes += LAYER_WIDTH * LAYER_HEIGHT;
+}
+
+/** @brief Starts copying the frame in buf to the playfield layer, if flipScreen() queued one. */
+static void startPlayfieldDma()
+{
+  if (!sPlayfieldDmaQueued || panelLayerVram == nullptr)
+  {
+    return;
+  }
+  sPlayfieldDmaQueued = false;
+  startBufDma(reinterpret_cast<uint32_t>(panelLayerVram) + PANEL_LAYER_PLAYFIELD_X, PANEL_LAYER_WIDTH);
 }
 
 /** @brief Refreshes the panel layers if they are marked dirty. */
@@ -890,6 +896,13 @@ void flipScreen()
     // VDP1 can turn and enlarge a sprite, VDP2 cannot turn a layer: in tate the playfield
     // is uploaded as a VDP1 texture (when dirty) and drawn every frame, turned.
     const uint32_t blitStartUs = SDL_GetProfileMicros();
+    if (layer->dirty && layer->textureIndex >= 0)
+    {
+      // By SCU DMA instead of SDL_BlitSurface()'s CPU copy; done by the end of this
+      // function, as VDP1 draws from the texture after the sync.
+      startBufDma(reinterpret_cast<uint32_t>(SRL::VDP1::Textures[layer->textureIndex].GetData()), LAYER_WIDTH);
+      SDL_ClearDirtyRect(layer);
+    }
     Vector2D corners[4];
     playfieldRectToScene(0, 0, LAYER_WIDTH, LAYER_HEIGHT, corners);
     SDL_BlitSurface(layer, nullptr, video, &layerRect, corners);
@@ -921,6 +934,7 @@ void flipScreen()
   gScreenVdpPerfStats.hwLineUs += timeHwLineUs;
 
   flipCounter++;
+  waitPlayfieldDma(); // tate: the texture copy must be done before the sync
   // buf is cleared (or faded) for the next frame by the slave: see startPlayfieldPrep().
 }
 
