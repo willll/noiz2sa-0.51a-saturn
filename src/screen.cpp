@@ -1348,13 +1348,13 @@ int drawNumRight(int n, int x, int y, int s, int c1, int c2)
   return y;
 }
 
-/** @brief Draws an integer on the playfield, its last digit at x. */
+/** @brief Draws an integer on the playfield, its last digit at x, spaced as the title menu (its only user). */
 int drawNumCenter(int n, int x, int y, int s, int c1, int c2)
 {
   for (;;)
   {
     drawLetterBuf(n % 10, x, y, s, 2, c1, c2, buf, 0);
-    x -= letterAdvance(s, 0);
+    x -= letterAdvance(s, true);
     n /= 10;
     if (n <= 0)
       break;

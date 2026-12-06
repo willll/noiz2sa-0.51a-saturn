@@ -93,15 +93,16 @@ void drawLetter(int idx, int lx, int ly, int ltSize, int d,
   drawLetterBuf(idx, lx, ly, ltSize, d, color1, color2, buf, 1);
 }
 
-int letterAdvance(int ltSize, int panel)
+int letterAdvance(int ltSize, bool menu)
 {
-  // Playfield letters (the title menu) are drawn wider than the 1.7 spacing allows for.
+  // Letters are drawn bigger than on PC (ltSize + 3): the menu's small ones need more room
+  // to read. GAME OVER and STAGE CLEAR only fit the playfield with the PC's 1.7.
   const Fxp size = Fxp::Convert(ltSize) / Fxp::Convert(SCREEN_DIVISOR);
-  return (panel ? size * 1.7f : size * 2.4f).As<int>();
+  return (menu ? size * 2.4f : size * 1.7f).As<int>();
 }
 
 void drawStringBuf(const char *str, int lx, int ly, int ltSize, int d,
-                   Canvas::Pixel color1, Canvas::Pixel color2, Canvas::Pixel *buf, int panel)
+                   Canvas::Pixel color1, Canvas::Pixel color2, Canvas::Pixel *buf, int panel, bool menu)
 {
   int x = lx, y = ly;
   int i, c, idx;
@@ -142,7 +143,7 @@ void drawStringBuf(const char *str, int lx, int ly, int ltSize, int d,
       }
       drawLetterBuf(idx, x, y, ltSize, d, color1, color2, buf, panel);
     }
-    const int advance = letterAdvance(ltSize, panel);
+    const int advance = letterAdvance(ltSize, menu);
     switch (d)
     {
     case 0:

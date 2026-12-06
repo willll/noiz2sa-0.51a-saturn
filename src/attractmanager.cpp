@@ -497,8 +497,8 @@ void moveTitleMenu()
 /** @brief Draws menu text centred across the playfield. */
 static void drawMenuString(const char *str, int y, int c1, int c2)
 {
-  const int x = (LAYER_WIDTH - ((int)strlen(str) - 1) * letterAdvance(MENU_LETTER_SIZE, 0)) / 2;
-  drawStringBuf(str, x, y, MENU_LETTER_SIZE, 2, c1, c2, buf, 0);
+  const int x = (LAYER_WIDTH - ((int)strlen(str) - 1) * letterAdvance(MENU_LETTER_SIZE, true)) / 2;
+  drawStringBuf(str, x, y, MENU_LETTER_SIZE, 2, c1, c2, buf, 0, true);
 }
 
 /** @brief Draws a number centred across the playfield. */
@@ -507,7 +507,7 @@ static void drawMenuNum(int n, int y, int c1, int c2)
   int digits = 1;
   for (int m = n; m >= 10; m /= 10)
     digits++;
-  drawNumCenter(n, (LAYER_WIDTH + (digits - 1) * letterAdvance(MENU_LETTER_SIZE, 0)) / 2, y, MENU_LETTER_SIZE, c1, c2);
+  drawNumCenter(n, (LAYER_WIDTH + (digits - 1) * letterAdvance(MENU_LETTER_SIZE, true)) / 2, y, MENU_LETTER_SIZE, c1, c2);
 }
 
 /** @brief Draws the options screen: each option's name, its value on the line below, the selected row highlighted. */
@@ -523,15 +523,15 @@ static void drawOptionsMenu()
     const int y = (160 + i * 100) / SCREEN_DIVISOR;
     const int c1 = i == optSel ? SELECTED_COLOR1 : MENU_COLOR1;
     const int c2 = i == optSel ? SELECTED_COLOR2 : MENU_COLOR2;
-    drawStringBuf(names[i], 20 / SCREEN_DIVISOR, y, MENU_LETTER_SIZE, 2, c1, c2, buf, 0);
-    drawStringBuf(values[i], 60 / SCREEN_DIVISOR, y + 44 / SCREEN_DIVISOR, MENU_LETTER_SIZE, 2, c1, c2, buf, 0);
+    drawStringBuf(names[i], 20 / SCREEN_DIVISOR, y, MENU_LETTER_SIZE, 2, c1, c2, buf, 0, true);
+    drawStringBuf(values[i], 60 / SCREEN_DIVISOR, y + 44 / SCREEN_DIVISOR, MENU_LETTER_SIZE, 2, c1, c2, buf, 0, true);
   }
 }
 
 /** @brief Draws two letters (letter indices) side by side in (wide) stage box i. */
 static void drawBoxLetters(int i, int a, int b)
 {
-  const int ofs = letterAdvance(MENU_LETTER_SIZE, 0) / 2;
+  const int ofs = letterAdvance(MENU_LETTER_SIZE, true) / 2;
   drawLetterBuf(a, stageX[i] - ofs, stageY[i], MENU_LETTER_SIZE, 2, 0, LETTER_EDGE_COLOR, buf, 0);
   drawLetterBuf(b, stageX[i] + ofs, stageY[i], MENU_LETTER_SIZE, 2, 0, LETTER_EDGE_COLOR, buf, 0);
 }
