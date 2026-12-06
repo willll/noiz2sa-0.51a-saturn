@@ -59,6 +59,7 @@ int initTitleAtr();
 void drawTitle();
 /** @brief Draws the title menu. */
 void drawTitleMenu();
+bool creditsShown(); ///< the credits page covers the playfield
 /** @brief Initialises the game-over attract scene. */
 void initGameoverAtr();
 /** @brief Advances the game-over scene. */

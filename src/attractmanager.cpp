@@ -331,6 +331,7 @@ enum OptionRow
 static bool inOptions = false;
 static int optSel;
 static bool inCredits = false; ///< the credits page, opened from the options
+bool creditsShown() { return inCredits; }
 static int creditsScroll;      ///< pixels the credits have moved up
 
 int initTitleAtr()
@@ -544,53 +545,119 @@ static void drawOptionsMenu()
   }
 }
 
-// Credits, scrolled up the playfield. A line starting with '*' is a heading. The letters
-// have no lower case and no punctuation but . - +; at CREDITS_LETTER_SIZE a line holds 16.
-static const char *const kCredits[] = {
-    "*NOIZ2SA", "SEGA SATURN PORT", "",
-    "*ORIGINAL GAME", "KENTA CHO", "ABA GAMES", "COPYRIGHT 2002", "",
-    "*SATURN PORT", "WILLLL", "",
-    "*BULLETML", "KENTA CHO", "*LIBBULLETML", "SHINICHIRO.H", "",
-    "*BASED ON", "NOIZ2SA PC 0.51", "THE GP32 PORT", "COLORS OF THE", "NOIZ2SA PSP PORT", "",
-    "*SATURNRINGLIB", "REYEME", "ROBERTO DUARTE", "7SHADES", "WILLLL", "NEMESIS-SATURN", "JAE686",
-    "MIT LICENSE", "",
+// Credits, scrolled up a panel below the title. A line starting with '*' is a heading.
+// Drawn in the 8x8 system font, so a line holds CREDITS_COLUMNS characters.
+static constexpr const char *kCredits[] = {
+    "*NOIZ2SA", "Sega Saturn port", "",
+    "*Original game", "Kenta Cho", "ABA Games", "(c) 2002", "",
+    "*Saturn port", "willll", "",
+    "*BulletML", "Kenta Cho", "", "*libBulletML", "shinichiro.h", "",
+    "*Based on", "noiz2sa PC 0.51,", "the GP32 port and", "the colours of the", "noiz2sa PSP port", "",
+    "*SaturnRingLib", "ReyeMe", "Roberto Duarte", "7shades", "willll", "nemesis-saturn", "jae686",
+    "MIT licence", "",
     "*SGL", "SEGA", "",
-    "*SATURNMATHPP", "ROBERTO DUARTE", "MIT LICENSE", "",
-    "*TLSF ALLOCATOR", "MATTHEW CONTE", "BSD LICENSE", "",
-    "*PONESOUND DRIVER", "PONUT64", "",
-    "*PONESOUND-SRL", "*SMPC BACKUP", "*DECOMPRESSION", "MASCHINE", "MIT LICENSE", "",
-    "*MUSIC", "STAGES 1-5", "NOIZ2SA ORIGINAL", "", "STAGES 6-10", "NEON TECHNO", "DROZERIX", "",
-    "ABSOLUTE XTC", "M0D", "", "WILD PERSPECTIVE", "M0D", "", "BASSLINE TECHNO", "KATIE CADET", "",
-    "MECANUM", "OVERDRIVE", "DROZERIX", "", "SPECTRUM", "PEAK + DROZERIX", "", "TECHNOLOGICAL",
-    "MESSUP", "CENTURION OF WAR", "", "ZENOSTAR", "CENTURION OF WAR", "",
-    "PUBLIC DOMAIN", "AND CC0", "",
-    "*TOOLS", "GCC SH-2", "CMAKE", "MEDNAFEN", "LIBOPENMPT", "",
-    "*WITH THE HELP OF", "CLAUDE", "ANTHROPIC", "", "",
-    "THANK YOU", "FOR PLAYING",
+    "*SaturnMathPP", "Roberto Duarte", "MIT licence", "",
+    "*TLSF allocator", "Matthew Conte", "BSD licence", "",
+    "*Ponesound driver", "ponut64", "",
+    "*Ponesound-SRL,", "*SMPC backup,", "*decompression", "Maschine", "MIT licence", "",
+    "*Music", "Stages 1-5:", "noiz2sa original", "", "Stages 6-10:", "",
+    "Neon Techno", "Drozerix", "", "absolute xtc", "m0d", "", "wild perspective", "m0d", "",
+    "Bassline Techno", "Katie Cadet", "", "Mecanum Overdrive", "Drozerix", "",
+    "Spectrum", "peak & Drozerix", "", "Technological", "Messup", "Centurion_of_war", "",
+    "ZenoStar", "Centurion_of_war", "", "Public domain", "and CC0", "",
+    "*Tools", "GCC SH-2", "CMake", "Mednafen", "libopenmpt", "",
+    "*With the help of", "Claude (Anthropic)", "", "",
+    "Thank you", "for playing!",
 };
 static constexpr int kCreditsLines = sizeof(kCredits) / sizeof(kCredits[0]);
-#define CREDITS_LETTER_SIZE 12
-#define CREDITS_LINE_HEIGHT (48 / SCREEN_DIVISOR)
+#define CREDITS_GLYPH 8
+#define CREDITS_COLUMNS ((LAYER_WIDTH - 4) / CREDITS_GLYPH)
+static constexpr bool creditsFit()
+{
+  for (const char *line : kCredits)
+  {
+    int n = line[0] == '*' ? -1 : 0;
+    while (*line++)
+      n++;
+    if (n > CREDITS_COLUMNS)
+      return false;
+  }
+  return true;
+}
+static_assert(creditsFit(), "a credits line is wider than the panel");
+#define CREDITS_LINE_HEIGHT 11
+#define CREDITS_TOP 32 ///< just below the title logo
 
-/** @brief Draws the credits lines on screen, moved up by creditsScroll; starts again once
+/** @brief The 8x8 system font, one byte per row, from SRL's text layer tiles in VDP2 VRAM
+ *  (4 bits a pixel, a tile per character from ' '). Copied once: VRAM reads are slow. */
+static const uint8_t *creditsFont()
+{
+  static uint8_t font[96][CREDITS_GLYPH];
+  static bool loaded = false;
+  if (!loaded)
+  {
+    const volatile uint8_t *tiles = (const volatile uint8_t *)(VDP2_VRAM_B1 + 0x1D400);
+    for (int c = 0; c < 96; c++)
+      for (int y = 0; y < CREDITS_GLYPH; y++)
+      {
+        uint8_t bits = 0;
+        for (int x = 0; x < CREDITS_GLYPH; x++)
+        {
+          const uint8_t pair = tiles[c * 32 + y * 4 + x / 2];
+          if ((x & 1 ? pair & 0x0F : pair >> 4) != 0)
+            bits |= 0x80 >> x;
+        }
+        font[c][y] = bits;
+      }
+    loaded = true;
+  }
+  return &font[0][0];
+}
+
+/** @brief Draws str in the system font from (x, y), keeping rows inside [top, bottom). */
+static void drawCreditsString(const char *str, int x, int y, int top, int bottom, Canvas::Pixel color)
+{
+  const uint8_t *font = creditsFont();
+  for (; *str; str++, x += CREDITS_GLYPH)
+  {
+    const int c = (uint8_t)*str;
+    if (c <= ' ' || c >= 128)
+      continue;
+    const uint8_t *glyph = font + (c - ' ') * CREDITS_GLYPH;
+    for (int gy = 0; gy < CREDITS_GLYPH; gy++)
+    {
+      const int py = y + gy;
+      if (py < top || py >= bottom)
+        continue;
+      Canvas::Pixel *row = buf + py * LAYER_WIDTH + x;
+      for (int gx = 0; gx < CREDITS_GLYPH; gx++)
+        if (glyph[gy] & (0x80 >> gx))
+          row[gx] = color;
+    }
+  }
+}
+
+/** @brief Draws the credits on a dark panel, moved up by creditsScroll; starts again once
  *  the last line has left the top. */
 static void drawCredits()
 {
-  const int advance = letterAdvance(CREDITS_LETTER_SIZE);
-  const int height = LAYER_HEIGHT + kCreditsLines * CREDITS_LINE_HEIGHT;
-  const int top = LAYER_HEIGHT - creditsScroll % height; // the first line starts below the screen
+  const int top = CREDITS_TOP + 2;
+  const int bottom = LAYER_HEIGHT - 2;
+  drawBox(LAYER_WIDTH / 2, (CREDITS_TOP + LAYER_HEIGHT) / 2, LAYER_WIDTH, LAYER_HEIGHT - CREDITS_TOP,
+          LETTER_EDGE_COLOR, MENU_COLOR1, buf);
+  const int height = bottom - top + kCreditsLines * CREDITS_LINE_HEIGHT;
+  const int first = bottom - (creditsScroll / 2) % height; // the first line starts below the panel
   for (int i = 0; i < kCreditsLines; i++)
   {
-    const int y = top + i * CREDITS_LINE_HEIGHT;
-    if (y < -CREDITS_LINE_HEIGHT || y > LAYER_HEIGHT + CREDITS_LINE_HEIGHT)
+    const int y = first + i * CREDITS_LINE_HEIGHT;
+    if (y + CREDITS_GLYPH <= top || y >= bottom)
       continue;
     const char *str = kCredits[i];
     const bool heading = str[0] == '*';
     if (heading)
       str++;
-    const int x = (LAYER_WIDTH - ((int)strlen(str) - 1) * advance) / 2;
-    drawStringBuf(str, x, y, CREDITS_LETTER_SIZE, 2, heading ? SELECTED_COLOR1 : MENU_COLOR1,
-                  heading ? SELECTED_COLOR2 : MENU_COLOR2, buf, 0);
+    const int x = (LAYER_WIDTH - (int)strlen(str) * CREDITS_GLYPH) / 2;
+    drawCreditsString(str, x, y, top, bottom, heading ? SELECTED_COLOR2 : MENU_COLOR1);
   }
 }
 
