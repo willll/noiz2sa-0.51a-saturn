@@ -44,8 +44,9 @@ Notes:
 
 - Pause is toggled with START only while in-game.
 - The OP box on the title menu (right of QUIT) opens the options: colours (PSP or
-  original) and screen orientation (normal, tate clockwise, tate anticlockwise).
-  Up / down picks an option, left / right or A / B changes it, BACK returns. When an
+  original), screen orientation (normal, tate clockwise, tate anticlockwise) and
+  CREDITS. Up / down picks an option, left / right or A / B changes it, BACK returns.
+  CREDITS scrolls the authors, libraries, music and licences; A or B returns. When an
   option changed, BACK saves the options to backup memory with the hi-scores, and they
   are used again at the next boot. Saves from older versions keep their hi-scores and
   start with the default options (original colours, normal screen).
