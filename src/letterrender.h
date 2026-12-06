@@ -16,6 +16,8 @@ void drawLetterBuf(int idx, int lx, int ly, int ltSize, int d,
 		Canvas::Pixel color1, Canvas::Pixel color2, Canvas::Pixel *buf, int panel);
 void drawLetter(int idx, int lx, int ly, int ltSize, int d,
 		Canvas::Pixel color1, Canvas::Pixel color2, Canvas::Pixel *buf);
+/** Distance between the letters of a string; panel as for drawLetterBuf. */
+int letterAdvance(int ltSize, int panel);
 void drawStringBuf(const char *str, int lx, int ly, int ltSize, int d, 
 		Canvas::Pixel color1, Canvas::Pixel color2, Canvas::Pixel *buf, int panel);
 void drawString(const char *str, int lx, int ly, int ltSize, int d, 

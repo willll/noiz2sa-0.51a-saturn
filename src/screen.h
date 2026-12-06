@@ -29,6 +29,20 @@ using namespace SRL::Input;
 #define SCAN_WIDTH_8 (SCAN_WIDTH<<8)
 #define SCAN_HEIGHT_8 (SCAN_HEIGHT<<8)
 
+// Tate (TV on its side: screenOrientation TATE_CW or TATE_CCW). The game still draws
+// its LAYER_WIDTH x LAYER_HEIGHT playfield; it is shown turned and enlarged by
+// TATE_SCALE_NUM / TATE_SCALE_DEN so its height fills the player's view (SCREEN_HEIGHT
+// wide, SCREEN_WIDTH tall): 213x320, centred across. The side panels are shown turned
+// with it, at half size, over its edges.
+#define SCREEN_NORMAL 0
+#define TATE_CW 1  ///< TV turned clockwise
+#define TATE_CCW 2 ///< TV turned anticlockwise
+#define SCREEN_ORIENTATION_COUNT 3
+#define TATE_SCALE_NUM SCREEN_WIDTH
+#define TATE_SCALE_DEN LAYER_HEIGHT
+/// Gap either side of the playfield, in playfield pixels (before enlarging).
+#define TATE_MARGIN_X ((SCREEN_HEIGHT * TATE_SCALE_DEN / TATE_SCALE_NUM - LAYER_WIDTH) / 2)
+
 #define BPP 8
 
 #define PAD_UP 1
@@ -169,6 +183,9 @@ void drawSprite(const uint8_t n, const int16_t x, const int16_t y);
 /** @brief Returns the current pad state bitmask. */
 /** @brief Switches between the PSP and the original colours (palette and background). */
 void toggleColorTheme();
+extern int screenOrientation; ///< SCREEN_NORMAL, TATE_CW or TATE_CCW
+/** @brief Switches the screen orientation (playfield, panels and background). */
+void setScreenOrientation(int orientation);
 int getPadState();
 /** @brief Returns the current button state bitmask. */
 int getButtonState();

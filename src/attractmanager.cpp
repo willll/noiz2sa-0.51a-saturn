@@ -246,13 +246,23 @@ void drawRPanel()
 }
 
 #define STG_BOX_SIZE (40 / SCREEN_DIVISOR)
-#define STG_BOX_NUM 15
+#define STG_BOX_NUM 16
+#define QUIT_BOX (STAGE_NUM + ENDLESS_STAGE_NUM)
+#define OPTIONS_BOX (QUIT_BOX + 1) ///< opens the options screen
 
-static int stageX[STG_BOX_NUM], stageY[STG_BOX_NUM];
+#define STG_WIDE_BOX_SIZE (64 / SCREEN_DIVISOR) ///< boxes with a two-character label
+#define STG_BOX_GAP (STG_BOX_SIZE / 5)
+
+static int stageX[STG_BOX_NUM], stageY[STG_BOX_NUM], stageW[STG_BOX_NUM];
 
 void initAttractManager()
 {
   int i, j, x, y, s;
+  for (s = 0; s < STG_BOX_NUM; s++)
+  {
+    const bool twoChars = s == STAGE_NUM - 1 || (s > STAGE_NUM && s < QUIT_BOX) || s == OPTIONS_BOX;
+    stageW[s] = twoChars ? STG_WIDE_BOX_SIZE : STG_BOX_SIZE;
+  }
   y = LAYER_HEIGHT / 3 + STG_BOX_SIZE / 2;
   s = 0;
   for (i = 0; i < 6; i++, y += STG_BOX_SIZE * 1.2f)
@@ -264,26 +274,20 @@ void initAttractManager()
     case 1:
     case 2:
     case 3:
-      for (j = 0; j <= i; j++, s++, x += STG_BOX_SIZE * 1.2f)
+    case 4: // the four endless boxes
+      for (j = 0; j <= (i < 4 ? i : 3); j++, s++, x += stageW[s - 1] / 2 + STG_BOX_GAP + stageW[s] / 2)
       {
         stageX[s] = x;
         stageY[s] = y;
       }
-      break;
-    case 4:
-      for (j = 0; j <= 2; j++, s++, x += STG_BOX_SIZE * 1.2f)
-      {
-        stageX[s] = x;
-        stageY[s] = y;
-      }
-      x += STG_BOX_SIZE * 1.2f;
-      stageX[s] = x;
-      stageY[s] = y;
-      s++;
       break;
     case 5:
       y += STG_BOX_SIZE / 3;
       stageX[s] = x;
+      stageY[s] = y;
+      s++;
+      // OPTIONS_BOX, beside QUIT, under the last box of the row above.
+      stageX[s] = stageX[s - 2];
       stageY[s] = y;
       break;
     }
@@ -294,6 +298,17 @@ static int titleCnt;
 static int slcStg;
 static int mnp;
 
+// Options screen, opened from OPTIONS_BOX: one row per option, then BACK.
+enum OptionRow
+{
+  OPTION_COLORS,
+  OPTION_SCREEN,
+  OPTION_BACK,
+  OPTION_ROW_COUNT
+};
+static bool inOptions = false;
+static int optSel;
+
 int initTitleAtr()
 {
   SRL::Logger::LogDebug("[CDDA] initTitleAtr: stopMusic()");
@@ -301,6 +316,7 @@ int initTitleAtr()
   titleCnt = 0;
   slcStg = hiScore.stage;
   mnp = 0;
+  inOptions = false;
   return slcStg;
 }
 
@@ -323,7 +339,8 @@ void drawTitle()
   }
 }
 
-static int stgMv[STAGE_NUM + ENDLESS_STAGE_NUM + 1][4] = {
+// Per box: where up, right, down and left move the selection, as an index offset.
+static int stgMv[STG_BOX_NUM][4] = {
     {0, 0, 1, 0},
     {-1, 1, 2, 0},
     {0, 0, 2, -1},
@@ -337,9 +354,49 @@ static int stgMv[STAGE_NUM + ENDLESS_STAGE_NUM + 1][4] = {
     {-4, 1, 4, 0},
     {-4, 1, 3, -1},
     {-4, 1, 2, -1},
-    {0, 0, 1, -1},
-    {-4, 0, 0, 0},
+    {0, 0, 2, -1},
+    {-4, 1, 0, 0},
+    {-2, 0, 0, -1},
 };
+
+/** @brief Changes the selected option: dir 1 is the next value, -1 the previous. */
+static void changeOption(int dir)
+{
+  switch (optSel)
+  {
+  case OPTION_COLORS:
+    toggleColorTheme(); // two themes: either way is the other one
+    break;
+  case OPTION_SCREEN:
+    setScreenOrientation((screenOrientation + dir + SCREEN_ORIENTATION_COUNT) % SCREEN_ORIENTATION_COUNT);
+    break;
+  }
+}
+
+/** @brief Options screen: up/down picks a row, left/right or A/B changes it, A/B on BACK leaves. */
+static void moveOptionsMenu(int p, int btn)
+{
+  if (!mnp)
+    return;
+  if (p == 0 || p == 2)
+  {
+    optSel = (optSel + (p == 2 ? 1 : OPTION_ROW_COUNT - 1)) % OPTION_ROW_COUNT;
+    mnp = 0;
+  }
+  else if (p == 1 || p == 3)
+  {
+    changeOption(p == 1 ? 1 : -1);
+    mnp = 0;
+  }
+  else if (btn & PAD_BUTTON1)
+  {
+    if (optSel == OPTION_BACK)
+      inOptions = false;
+    else
+      changeOption(1);
+    mnp = 0;
+  }
+}
 
 void moveTitleMenu()
 {
@@ -378,20 +435,33 @@ void moveTitleMenu()
   {
     mnp = 1;
   }
+  if (inOptions)
+  {
+    moveOptionsMenu(p, btn);
+    titleCnt++;
+    return;
+  }
   if (mnp && p >= 0)
   {
     mnp = 0;
     sm = stgMv[slcStg][p];
     slcStg += sm;
-    if (sm != 0)
+    if (sm != 0 && slcStg != OPTIONS_BOX) // OPTIONS_BOX has no stage: keep the demo running
     {
       initTitleStage(slcStg);
     }
     titleCnt = 16;
   }
+  if (mnp && (btn & PAD_BUTTON1) && slcStg == OPTIONS_BOX)
+  {
+    inOptions = true;
+    optSel = OPTION_COLORS;
+    mnp = 0; // wait for the button to be released
+    return;
+  }
   if (mnp && (btn & PAD_BUTTON1))
   {
-    if (slcStg == STAGE_NUM + ENDLESS_STAGE_NUM)
+    if (slcStg == QUIT_BOX)
     {
       quitLast();
       return;
@@ -402,86 +472,119 @@ void moveTitleMenu()
   titleCnt++;
 }
 
+#define MENU_LETTER_SIZE 12
+#define MENU_LINE1_Y (32 / SCREEN_DIVISOR)
+#define MENU_LINE2_Y (80 / SCREEN_DIVISOR)
+#define MENU_SCORE_Y (132 / SCREEN_DIVISOR)
+
+/** @brief Draws menu text centred across the playfield. */
+static void drawMenuString(const char *str, int y, int c1, int c2)
+{
+  const int x = (LAYER_WIDTH - ((int)strlen(str) - 1) * letterAdvance(MENU_LETTER_SIZE, 0)) / 2;
+  drawStringBuf(str, x, y, MENU_LETTER_SIZE, 2, c1, c2, buf, 0);
+}
+
+/** @brief Draws a number centred across the playfield. */
+static void drawMenuNum(int n, int y, int c1, int c2)
+{
+  int digits = 1;
+  for (int m = n; m >= 10; m /= 10)
+    digits++;
+  drawNumCenter(n, (LAYER_WIDTH + (digits - 1) * letterAdvance(MENU_LETTER_SIZE, 0)) / 2, y, MENU_LETTER_SIZE, c1, c2);
+}
+
+/** @brief Draws the options screen: each option's name, its value on the line below, the selected row highlighted. */
+static void drawOptionsMenu()
+{
+  static const char *const themeNames[COLOR_THEME_COUNT] = {"PSP", "ORIGINAL"};
+  static const char *const screenNames[SCREEN_ORIENTATION_COUNT] = {"NORMAL", "TATE CW", "TATE CCW"};
+  const char *const names[OPTION_ROW_COUNT] = {"COLORS", "SCREEN", "BACK"};
+  const char *const values[OPTION_ROW_COUNT] = {themeNames[colorTheme], screenNames[screenOrientation], ""};
+  drawMenuString("OPTIONS", MENU_LINE1_Y, MENU_COLOR1, MENU_COLOR2);
+  for (int i = 0; i < OPTION_ROW_COUNT; i++)
+  {
+    const int y = (160 + i * 100) / SCREEN_DIVISOR;
+    const int c1 = i == optSel ? SELECTED_COLOR1 : MENU_COLOR1;
+    const int c2 = i == optSel ? SELECTED_COLOR2 : MENU_COLOR2;
+    drawStringBuf(names[i], 20 / SCREEN_DIVISOR, y, MENU_LETTER_SIZE, 2, c1, c2, buf, 0);
+    drawStringBuf(values[i], 60 / SCREEN_DIVISOR, y + 44 / SCREEN_DIVISOR, MENU_LETTER_SIZE, 2, c1, c2, buf, 0);
+  }
+}
+
+/** @brief Draws two letters (letter indices) side by side in (wide) stage box i. */
+static void drawBoxLetters(int i, int a, int b)
+{
+  const int ofs = letterAdvance(MENU_LETTER_SIZE, 0) / 2;
+  drawLetterBuf(a, stageX[i] - ofs, stageY[i], MENU_LETTER_SIZE, 2, 0, LETTER_EDGE_COLOR, buf, 0);
+  drawLetterBuf(b, stageX[i] + ofs, stageY[i], MENU_LETTER_SIZE, 2, 0, LETTER_EDGE_COLOR, buf, 0);
+}
+
 void drawTitleMenu()
 {
   int i;
-  const char *stgChr = "STAGE";
-  const char *endlessChr = "ENDLESS";
-  const char *hardChr = "HARD";
-  const char *extChr = "EXTREME";
-  const char *insChr = "INSANE";
-  const char *quitChr = "QUIT";
+  if (inOptions)
+  {
+    drawOptionsMenu();
+    return;
+  }
   for (i = 0; i < STG_BOX_NUM; i++)
   {
     if (i == slcStg)
     {
-      int sz = STG_BOX_SIZE + (6 + sctbl[(titleCnt * 16) & (DIV - 1)] / 24) / SCREEN_DIVISOR;
-      drawBox(stageX[i], stageY[i], sz, sz, SELECTED_COLOR1, SELECTED_COLOR2, buf);
+      const int grow = (6 + sctbl[(titleCnt * 16) & (DIV - 1)] / 24) / SCREEN_DIVISOR;
+      drawBox(stageX[i], stageY[i], stageW[i] + grow, STG_BOX_SIZE + grow, SELECTED_COLOR1, SELECTED_COLOR2, buf);
       if (i < STAGE_NUM)
       {
-        drawStringBuf(stgChr, 180 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, MENU_COLOR1, MENU_COLOR2, buf, 0);
-        drawNumCenter(i + 1, 308 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, MENU_COLOR1, MENU_COLOR2);
+        char stg[] = "STAGE 10";
+        if (i < 9)
+        {
+          stg[6] = '1' + i;
+          stg[7] = '\0';
+        }
+        drawMenuString(stg, MENU_LINE1_Y, MENU_COLOR1, MENU_COLOR2);
+      }
+      else if (i < QUIT_BOX)
+      {
+        static const char *const modes[ENDLESS_STAGE_NUM] = {"", "HARD", "EXTREME", "INSANE"};
+        drawMenuString("ENDLESS", MENU_LINE1_Y, MENU_COLOR1, MENU_COLOR2);
+        drawMenuString(modes[i - STAGE_NUM], MENU_LINE2_Y, MENU_COLOR1, MENU_COLOR2);
       }
       else
       {
-        switch (i)
-        {
-        case 10:
-          drawStringBuf(endlessChr, 188 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, MENU_COLOR1, MENU_COLOR2, buf, 0);
-          break;
-        case 11:
-          drawStringBuf(endlessChr, 93 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, MENU_COLOR1, MENU_COLOR2, buf, 0);
-          drawStringBuf(hardChr, 248 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, MENU_COLOR1, MENU_COLOR2, buf, 0);
-          break;
-        case 12:
-          drawStringBuf(endlessChr, 36 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, MENU_COLOR1, MENU_COLOR2, buf, 0);
-          drawStringBuf(extChr, 190 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, MENU_COLOR1, MENU_COLOR2, buf, 0);
-          break;
-        case 13:
-          drawStringBuf(endlessChr, 56 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, MENU_COLOR1, MENU_COLOR2, buf, 0);
-          drawStringBuf(insChr, 210 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, MENU_COLOR1, MENU_COLOR2, buf, 0);
-          break;
-        case 14:
-          drawStringBuf(quitChr, 230 / SCREEN_DIVISOR, 80 / SCREEN_DIVISOR, 12, 2, MENU_COLOR1, MENU_COLOR2, buf, 0);
-          break;
-        }
+        drawMenuString(i == QUIT_BOX ? "QUIT" : "OPTIONS", MENU_LINE1_Y, MENU_COLOR1, MENU_COLOR2);
       }
       if (i < STAGE_NUM + ENDLESS_STAGE_NUM)
       {
-        drawNumCenter(hiScore.stageScore[i], 308 / SCREEN_DIVISOR, 112 / SCREEN_DIVISOR, 12, MENU_COLOR1, MENU_COLOR2);
+        drawMenuNum(hiScore.stageScore[i], MENU_SCORE_Y, MENU_COLOR1, MENU_COLOR2);
       }
     }
-    drawBox(stageX[i], stageY[i], STG_BOX_SIZE, STG_BOX_SIZE, SELECT_COLOR1, SELECT_COLOR2, buf);
-    if (i < 9)
+    drawBox(stageX[i], stageY[i], stageW[i], STG_BOX_SIZE, SELECT_COLOR1, SELECT_COLOR2, buf);
+    switch (i)
     {
-      drawNumCenter(i + 1, stageX[i], stageY[i], 12, 0, LETTER_EDGE_COLOR);
-    }
-    else
-    {
-      switch (i)
-      {
-      case 9:
-        drawNumCenter(10, stageX[i] + (8 / SCREEN_DIVISOR), stageY[i], 12, 0, LETTER_EDGE_COLOR);
-        break;
-      case 10:
-        drawLetterBuf('E' - 'A' + 10, stageX[i], stageY[i], 12, 2, 0, LETTER_EDGE_COLOR, buf, 0);
-        break;
-      case 11:
-        drawLetterBuf('E' - 'A' + 10, stageX[i] - (8 / SCREEN_DIVISOR), stageY[i], 12, 2, 0, LETTER_EDGE_COLOR, buf, 0);
-        drawLetterBuf('H' - 'A' + 10, stageX[i] + (8 / SCREEN_DIVISOR), stageY[i], 12, 2, 0, LETTER_EDGE_COLOR, buf, 0);
-        break;
-      case 12:
-        drawLetterBuf('E' - 'A' + 10, stageX[i] - (8 / SCREEN_DIVISOR), stageY[i], 12, 2, 0, LETTER_EDGE_COLOR, buf, 0);
-        drawLetterBuf('E' - 'A' + 10, stageX[i] + (8 / SCREEN_DIVISOR), stageY[i], 12, 2, 0, LETTER_EDGE_COLOR, buf, 0);
-        break;
-      case 13:
-        drawLetterBuf('E' - 'A' + 10, stageX[i] - (8 / SCREEN_DIVISOR), stageY[i], 12, 2, 0, LETTER_EDGE_COLOR, buf, 0);
-        drawLetterBuf('I' - 'A' + 10, stageX[i] + (8 / SCREEN_DIVISOR), stageY[i], 12, 2, 0, LETTER_EDGE_COLOR, buf, 0);
-        break;
-      case 14:
-        drawLetterBuf('Q' - 'A' + 10, stageX[i], stageY[i], 12, 2, 0, LETTER_EDGE_COLOR, buf, 0);
-        break;
-      }
+    case 9:
+      drawBoxLetters(i, 1, 0);
+      break;
+    case 10:
+      drawLetterBuf('E' - 'A' + 10, stageX[i], stageY[i], MENU_LETTER_SIZE, 2, 0, LETTER_EDGE_COLOR, buf, 0);
+      break;
+    case 11:
+      drawBoxLetters(i, 'E' - 'A' + 10, 'H' - 'A' + 10);
+      break;
+    case 12:
+      drawBoxLetters(i, 'E' - 'A' + 10, 'E' - 'A' + 10);
+      break;
+    case 13:
+      drawBoxLetters(i, 'E' - 'A' + 10, 'I' - 'A' + 10);
+      break;
+    case QUIT_BOX:
+      drawLetterBuf('Q' - 'A' + 10, stageX[i], stageY[i], MENU_LETTER_SIZE, 2, 0, LETTER_EDGE_COLOR, buf, 0);
+      break;
+    case OPTIONS_BOX:
+      drawBoxLetters(i, 'O' - 'A' + 10, 'P' - 'A' + 10);
+      break;
+    default: // stages 1-9
+      drawNumCenter(i + 1, stageX[i], stageY[i], MENU_LETTER_SIZE, 0, LETTER_EDGE_COLOR);
+      break;
     }
   }
 }

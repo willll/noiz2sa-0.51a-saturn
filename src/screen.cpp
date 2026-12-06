@@ -57,6 +57,39 @@ Canvas::Pixel *lpbuf = nullptr;
 Canvas::Pixel *rpbuf = nullptr;
 static SDL_Rect layerRect, layerClearRect;
 static SDL_Rect lpanelRect, rpanelRect, panelClearRect;
+
+int screenOrientation = NOIZ2SA_TATE;
+
+/** @brief Tate: converts a point of the player's view (SCREEN_HEIGHT wide, SCREEN_WIDTH
+ *  tall, as seen on the turned TV) to SRL scene coordinates (screen centre 0,0). */
+static inline Vector2D viewToScene(const Fxp vx, const Fxp vy)
+{
+  if (screenOrientation == TATE_CW)
+    return Vector2D(vy - Fxp(SCREEN_WIDTH / 2), Fxp(SCREEN_HEIGHT / 2) - vx);
+  return Vector2D(Fxp(SCREEN_WIDTH / 2) - vy, vx - Fxp(SCREEN_HEIGHT / 2));
+}
+
+/** @brief Converts playfield pixel coordinates to SRL scene coordinates (screen centre 0,0).
+ *  In tate the playfield is turned: see TATE_MARGIN_X in screen.h. */
+static inline Vector2D playfieldToScene(const Fxp x, const Fxp y)
+{
+  if (screenOrientation != SCREEN_NORMAL)
+  {
+    static constexpr Fxp kScale = Fxp((double)TATE_SCALE_NUM / TATE_SCALE_DEN);
+    return viewToScene((x + Fxp::Convert(TATE_MARGIN_X)) * kScale, y * kScale);
+  }
+  return Vector2D(x + Fxp::Convert(layerRect.x - SCREEN_WIDTH / 2), y + Fxp::Convert(layerRect.y - SCREEN_HEIGHT / 2));
+}
+
+/** @brief Corners of a playfield rectangle in scene coordinates, in the order a
+ *  4-point sprite takes them: top-left, top-right, bottom-right, bottom-left. */
+static void playfieldRectToScene(const int x, const int y, const int width, const int height, Vector2D corners[4])
+{
+  corners[0] = playfieldToScene(Fxp::Convert(x), Fxp::Convert(y));
+  corners[1] = playfieldToScene(Fxp::Convert(x + width), Fxp::Convert(y));
+  corners[2] = playfieldToScene(Fxp::Convert(x + width), Fxp::Convert(y + height));
+  corners[3] = playfieldToScene(Fxp::Convert(x), Fxp::Convert(y + height));
+}
 static void *panelLayerVram = nullptr;
 static int panelLayerVramSize = 0;
 static constexpr int PANEL_LAYER_WIDTH = 512;
@@ -182,14 +215,10 @@ static void flushHardwareLineCommands()
   for (int i = 0; i < pendingLineCommandCount; i++)
   {
     const PendingLineCommand &line = pendingLineCommands[i];
-    const int16_t sceneX1 = (int16_t)(layerRect.x + line.x1 - (SCREEN_WIDTH / 2));
-    const int16_t sceneY1 = (int16_t)(layerRect.y + line.y1 - (SCREEN_HEIGHT / 2));
-    const int16_t sceneX2 = (int16_t)(layerRect.x + line.x2 - (SCREEN_WIDTH / 2));
-    const int16_t sceneY2 = (int16_t)(layerRect.y + line.y2 - (SCREEN_HEIGHT / 2));
 
     if (!SRL::Scene2D::DrawLine(
-        Vector2D(Fxp::Convert(sceneX1), Fxp::Convert(sceneY1)),
-        Vector2D(Fxp::Convert(sceneX2), Fxp::Convert(sceneY2)),
+        playfieldToScene(Fxp::Convert(line.x1), Fxp::Convert(line.y1)),
+        playfieldToScene(Fxp::Convert(line.x2), Fxp::Convert(line.y2)),
         color[line.color],
         Fxp::Convert(lineSort)))
     {
@@ -227,8 +256,7 @@ static inline void drawHardwarePolygonDoubleSided(SRL::Math::Types::Vector2D poi
 
 /** @brief Draws a thick line using layered quads for hardware rendering. */
 static bool drawHardwareThickLine(int x1, int y1, int x2, int y2, int width,
-                                  Canvas::Pixel fillColor, Canvas::Pixel borderColor,
-                                  int offsetX, int offsetY, int16_t sort)
+                                  Canvas::Pixel fillColor, Canvas::Pixel borderColor, int16_t sort)
 {
   if (width <= 0)
   {
@@ -249,25 +277,25 @@ static bool drawHardwareThickLine(int x1, int y1, int x2, int y2, int width,
   const Fxp outerHalf = Fxp::Convert(width) * 0.5f;
   const Fxp innerHalf = outerHalf - 1.0f;
 
-  const Fxp sx1 = Fxp::Convert(offsetX + x1 - (SCREEN_WIDTH / 2));
-  const Fxp sy1 = Fxp::Convert(offsetY + y1 - (SCREEN_HEIGHT / 2));
-  const Fxp sx2 = Fxp::Convert(offsetX + x2 - (SCREEN_WIDTH / 2));
-  const Fxp sy2 = Fxp::Convert(offsetY + y2 - (SCREEN_HEIGHT / 2));
+  const Fxp sx1 = Fxp::Convert(x1);
+  const Fxp sy1 = Fxp::Convert(y1);
+  const Fxp sx2 = Fxp::Convert(x2);
+  const Fxp sy2 = Fxp::Convert(y2);
 
   SRL::Math::Types::Vector2D outerRect[4] = {
-      SRL::Math::Types::Vector2D(sx1 + (nx * outerHalf), sy1 + (ny * outerHalf)),
-      SRL::Math::Types::Vector2D(sx2 + (nx * outerHalf), sy2 + (ny * outerHalf)),
-      SRL::Math::Types::Vector2D(sx2 - (nx * outerHalf), sy2 - (ny * outerHalf)),
-      SRL::Math::Types::Vector2D(sx1 - (nx * outerHalf), sy1 - (ny * outerHalf))};
+      playfieldToScene(sx1 + (nx * outerHalf), sy1 + (ny * outerHalf)),
+      playfieldToScene(sx2 + (nx * outerHalf), sy2 + (ny * outerHalf)),
+      playfieldToScene(sx2 - (nx * outerHalf), sy2 - (ny * outerHalf)),
+      playfieldToScene(sx1 - (nx * outerHalf), sy1 - (ny * outerHalf))};
   drawHardwarePolygonDoubleSided(outerRect, true, color[borderColor], Fxp::Convert(sort));
 
   if (innerHalf > Fxp::Convert(0))
   {
     SRL::Math::Types::Vector2D innerRect[4] = {
-        SRL::Math::Types::Vector2D(sx1 + (nx * innerHalf), sy1 + (ny * innerHalf)),
-        SRL::Math::Types::Vector2D(sx2 + (nx * innerHalf), sy2 + (ny * innerHalf)),
-        SRL::Math::Types::Vector2D(sx2 - (nx * innerHalf), sy2 - (ny * innerHalf)),
-        SRL::Math::Types::Vector2D(sx1 - (nx * innerHalf), sy1 - (ny * innerHalf))};
+        playfieldToScene(sx1 + (nx * innerHalf), sy1 + (ny * innerHalf)),
+        playfieldToScene(sx2 + (nx * innerHalf), sy2 + (ny * innerHalf)),
+        playfieldToScene(sx2 - (nx * innerHalf), sy2 - (ny * innerHalf)),
+        playfieldToScene(sx1 - (nx * innerHalf), sy1 - (ny * innerHalf))};
     drawHardwarePolygonDoubleSided(innerRect, true, color[fillColor], Fxp::Convert(sort));
   }
 
@@ -464,6 +492,11 @@ static bool refreshPanelLayer()
     return false;
   }
 
+  if (screenOrientation != SCREEN_NORMAL)
+  {
+    return false; // tate: the playfield and the panels are VDP1 sprites (see flipScreen())
+  }
+
   if (!layer->dirty && !lpanel->dirty && !rpanel->dirty)
   {
     return false;
@@ -565,7 +598,10 @@ static void initPanelLayer(const int16_t paletteBank)
   SRL::VDP2::NBG1::SetPosition(panelPosition);
   SRL::VDP2::NBG1::TransparentEnable();
   SRL::VDP2::NBG1::SetPriority(SRL::VDP2::Priority::Layer6);
-  SRL::VDP2::NBG1::ScrollEnable();
+  if (screenOrientation == SCREEN_NORMAL) // tate shows the panels as VDP1 sprites: see drawTatePanel()
+  {
+    SRL::VDP2::NBG1::ScrollEnable();
+  }
 }
 
 Digital *gamepad = nullptr;
@@ -705,24 +741,21 @@ void drawSprite(const uint8_t n, const int16_t x, const int16_t y)
     return;
   }
 
-  // Draw directly from the loaded 40x40 title texture and scale to GP32-like 20x20.
-  const int16_t screenX = (int16_t)(layerRect.x + x - (SCREEN_WIDTH / 2));
-  const int16_t screenY = (int16_t)(layerRect.y + y - (SCREEN_HEIGHT / 2));
-
-  const Vector3D pos(
-      Fxp::Convert(screenX),
-      Fxp::Convert(screenY),
-      100.0);
-
     const int32_t previousEndCode = SRL::Scene2D::GetEffect(SRL::Scene2D::SpriteEffect::EnableECD);
     SRL::Scene2D::SetEffect(SRL::Scene2D::SpriteEffect::EnableECD, 0);
 
-  if (!SRL::Scene2D::DrawSprite(
-      (uint16_t)sprite[n].textureIndex,
-      pos,
-      Angle::Zero(),
-      Vector2D(0.5, 0.5),
-      SRL::Scene2D::ZoomPoint::UpperLeft))
+  // Draw directly from the loaded 40x40 title texture, shown 20x20 on the playfield.
+  Vector2D corners[4];
+  playfieldRectToScene(x, y, 20, 20, corners);
+  const Vector3D pos(Fxp::Convert(layerRect.x + x - (SCREEN_WIDTH / 2)), Fxp::Convert(layerRect.y + y - (SCREEN_HEIGHT / 2)), 100.0);
+  if (!(screenOrientation != SCREEN_NORMAL
+            ? SRL::Scene2D::DrawSprite((uint16_t)sprite[n].textureIndex, corners, Fxp(100.0))
+            : SRL::Scene2D::DrawSprite(
+                  (uint16_t)sprite[n].textureIndex,
+                  pos,
+                  Angle::Zero(),
+                  Vector2D(0.5, 0.5),
+                  SRL::Scene2D::ZoomPoint::UpperLeft)))
   {
     gScreenVdpPerfStats.vdp1SubmitFailures++;
   }
@@ -872,6 +905,34 @@ void markPlayfieldDirtyRect(int x, int y, int width, int height)
   SDL_MarkDirtyRect(layer, x, y, width, height);
 }
 
+/** @brief Draws a side panel turned like the playfield, at half size, at the top of the
+ *  player's view at view x (see viewToScene()), over the playfield's edge: it looks as
+ *  in normal mode, and only its digits cover the playfield. */
+static void drawTatePanel(SRL_Surface *panel, int x)
+{
+  const Fxp left = Fxp::Convert(x);
+  const Fxp right = left + Fxp::Convert(PANEL_WIDTH / 2);
+  const Fxp top = Fxp::Convert(0);
+  const Fxp bottom = Fxp::Convert(PANEL_HEIGHT / 2);
+  const Vector2D corners[4] = {viewToScene(left, top), viewToScene(right, top), viewToScene(right, bottom), viewToScene(left, bottom)};
+  SDL_Rect rect = {(int16_t)x, 0, PANEL_WIDTH / 2, PANEL_HEIGHT / 2};
+  SDL_BlitSurface(panel, nullptr, video, &rect, corners, Fxp(100.0));
+}
+
+void setScreenOrientation(int orientation)
+{
+  screenOrientation = orientation;
+  if (orientation == SCREEN_NORMAL)
+    SRL::VDP2::NBG1::ScrollEnable();
+  else
+    SRL::VDP2::NBG1::ScrollDisable();
+  // The layer that shows them changes: upload everything again.
+  SDL_SetSurfaceDirty(layer);
+  SDL_SetSurfaceDirty(lpanel);
+  SDL_SetSurfaceDirty(rpanel);
+  setBackgroundOrientation(orientation);
+}
+
 /** @brief Presents the current frame to the display. */
 void flipScreen()
 {
@@ -884,7 +945,19 @@ void flipScreen()
   (void)timePanelUs;
 
   uint32_t timeLayerUs = 0;
-  if (layer->dirty)
+  if (screenOrientation != SCREEN_NORMAL)
+  {
+    // VDP1 can turn and enlarge a sprite, VDP2 cannot turn a layer: in tate the playfield
+    // is uploaded as a VDP1 texture (when dirty) and drawn every frame, turned.
+    const uint32_t blitStartUs = SDL_GetProfileMicros();
+    Vector2D corners[4];
+    playfieldRectToScene(0, 0, LAYER_WIDTH, LAYER_HEIGHT, corners);
+    SDL_BlitSurface(layer, nullptr, video, &layerRect, corners);
+    timeLayerUs = SDL_GetProfileMicros() - blitStartUs;
+    drawTatePanel(lpanel, 0);
+    drawTatePanel(rpanel, SCREEN_HEIGHT - PANEL_WIDTH / 2);
+  }
+  else if (layer->dirty)
   {
     const uint32_t blitStartUs = SDL_GetProfileMicros();
     SDL_BlitSurface(layer, nullptr, video, &layerRect);
@@ -1176,8 +1249,6 @@ void drawLine(int x1, int y1, int x2, int y2, Canvas::Pixel color, int width, Ca
           width,
           color,
           color,
-          layerRect.x,
-          layerRect.y,
           500);
       return;
     }
@@ -1321,13 +1392,13 @@ int drawNumRight(int n, int x, int y, int s, int c1, int c2)
   return y;
 }
 
-/** @brief Draws an integer centred on the target point. */
+/** @brief Draws an integer on the playfield, its last digit at x. */
 int drawNumCenter(int n, int x, int y, int s, int c1, int c2)
 {
   for (;;)
   {
     drawLetterBuf(n % 10, x, y, s, 2, c1, c2, buf, 0);
-    x -= ((Fxp::Convert(s) * 1.7f) / Fxp::Convert(SCREEN_DIVISOR)).As<int>();
+    x -= letterAdvance(s, 0);
     n /= 10;
     if (n <= 0)
       break;

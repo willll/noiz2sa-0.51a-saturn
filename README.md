@@ -36,13 +36,17 @@ Sources:
 - A or B: Fire (in game), confirm/start stage (title), skip the game-over and stage-clear screens
 - L or R: Slow down the ship (hold)
 - X / Y: Sound-effect volume down / up (not saved)
-- Z: Colours: blue theme of the NOIZ2SA PSP port, or the original colours (not saved)
+- Z: Colours: the original colours (at boot), or the blue theme of the NOIZ2SA PSP port (not saved)
 - C: Background boards filled or outlines only (not saved)
 - START: Pause / resume during gameplay
 
 Notes:
 
 - Pause is toggled with START only while in-game.
+- The OP box on the title menu (right of QUIT) opens the options: colours (PSP or
+  original) and screen orientation (normal, tate clockwise, tate anticlockwise).
+  Up / down picks an option, left / right or A / B changes it, BACK returns. Options
+  are not saved.
 - X, Y, Z and C work on every screen, including the title and pause.
 - The legacy PC controls listed later in this README are kept for historical reference.
 
@@ -89,6 +93,24 @@ cmake --build build
 ```
 
 See [doc/CD_GENERATION_GUIDE.md](doc/CD_GENERATION_GUIDE.md) for complete details.
+
+### Tate Mode (TV on its side)
+
+Like the PSP port, the game can be played on a TV turned on its side: pick SCREEN
+TATE CW (TV turned clockwise) or TATE CCW (anticlockwise) in the title menu's options
+(OP). The playfield is then turned and enlarged by 4/3 to fill the screen's height,
+and the side panels (score, stage, lives) are shown at half size over its edges, as
+in normal mode.
+
+A build can also start in tate:
+
+```bash
+cmake -B build -DNOIZ2SA_TATE=1   # boot orientation: 1 = TV turned clockwise, 2 = anticlockwise, 0 = normal
+cmake --build build
+```
+
+The D-pad is not turned: up still moves the ship up the playfield. The loading screen
+is not turned.
 
 ### Documentation
 

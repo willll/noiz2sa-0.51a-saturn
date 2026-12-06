@@ -140,6 +140,8 @@ set(NOIZ2SA_TEST_MENU_AUTOSELECT "0" CACHE STRING "Press start on the title menu
 add_compile_definitions(NOIZ2SA_TEST_MENU_AUTOSELECT=${NOIZ2SA_TEST_MENU_AUTOSELECT})
 set(NOIZ2SA_SCREEN_DIVISOR "2" CACHE STRING "Screen render divisor (1=full, 2=half, 4=quarter)")
 set_property(CACHE NOIZ2SA_SCREEN_DIVISOR PROPERTY STRINGS 1 2 4)
+set(NOIZ2SA_TATE "0" CACHE STRING "Screen orientation at boot (also in the title menu's options): 0 = normal, 1 = tate, TV turned clockwise, 2 = tate, TV turned anticlockwise")
+set_property(CACHE NOIZ2SA_TATE PROPERTY STRINGS 0 1 2)
 option(NOIZ2SA_DISABLE_DOUBLE_BUFFER "Disable frame synchronize/swap pacing" OFF)
 option(NOIZ2SA_PERF_MODE "Enable performance mode (disables non-essential draws for benchmarking)" OFF)
 option(NOIZ2SA_BULLETML_STARTUP_ONLY_POLICY "Enable startup-only BulletML runtime allocation policy" OFF)
@@ -346,6 +348,7 @@ else()
 endif()
 
 add_compile_definitions(NOIZ2SA_SCREEN_DIVISOR=${NOIZ2SA_SCREEN_DIVISOR})
+add_compile_definitions(NOIZ2SA_TATE=${NOIZ2SA_TATE})
 
 if(NOIZ2SA_DISABLE_DOUBLE_BUFFER)
     add_compile_definitions(NOIZ2SA_DISABLE_DOUBLE_BUFFER=1)

@@ -93,6 +93,13 @@ void drawLetter(int idx, int lx, int ly, int ltSize, int d,
   drawLetterBuf(idx, lx, ly, ltSize, d, color1, color2, buf, 1);
 }
 
+int letterAdvance(int ltSize, int panel)
+{
+  // Playfield letters (the title menu) are drawn wider than the 1.7 spacing allows for.
+  const Fxp size = Fxp::Convert(ltSize) / Fxp::Convert(SCREEN_DIVISOR);
+  return (panel ? size * 1.7f : size * 2.4f).As<int>();
+}
+
 void drawStringBuf(const char *str, int lx, int ly, int ltSize, int d,
                    Canvas::Pixel color1, Canvas::Pixel color2, Canvas::Pixel *buf, int panel)
 {
@@ -135,19 +142,20 @@ void drawStringBuf(const char *str, int lx, int ly, int ltSize, int d,
       }
       drawLetterBuf(idx, x, y, ltSize, d, color1, color2, buf, panel);
     }
+    const int advance = letterAdvance(ltSize, panel);
     switch (d)
     {
     case 0:
-      x -= ((Fxp::Convert(ltSize) * 1.7f) / Fxp::Convert(SCREEN_DIVISOR)).As<int>();
+      x -= advance;
       break;
     case 1:
-      y -= ((Fxp::Convert(ltSize) * 1.7f) / Fxp::Convert(SCREEN_DIVISOR)).As<int>();
+      y -= advance;
       break;
     case 2:
-      x += ((Fxp::Convert(ltSize) * 1.7f) / Fxp::Convert(SCREEN_DIVISOR)).As<int>();
+      x += advance;
       break;
     case 3:
-      y += ((Fxp::Convert(ltSize) * 1.7f) / Fxp::Convert(SCREEN_DIVISOR)).As<int>();
+      y += advance;
       break;
     }
   }
