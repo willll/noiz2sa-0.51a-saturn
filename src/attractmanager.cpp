@@ -545,7 +545,7 @@ static void drawOptionsMenu()
   }
 }
 
-// Credits, scrolled up a panel below the title. A line starting with '*' is a heading.
+// Credits, scrolled up a frame below the title. A line starting with '*' is a heading.
 // Drawn in the 8x8 system font, so a line holds CREDITS_COLUMNS characters.
 static constexpr const char *kCredits[] = {
     "*NOIZ2SA", "Sega Saturn port", "",
@@ -637,14 +637,14 @@ static void drawCreditsString(const char *str, int x, int y, int top, int bottom
   }
 }
 
-/** @brief Draws the credits on a dark panel, moved up by creditsScroll; starts again once
- *  the last line has left the top. */
+/** @brief Draws the credits in a see-through frame, moved up by creditsScroll; starts again
+ *  once the last line has left the top. */
 static void drawCredits()
 {
   const int top = CREDITS_TOP + 2;
   const int bottom = LAYER_HEIGHT - 2;
   drawBox(LAYER_WIDTH / 2, (CREDITS_TOP + LAYER_HEIGHT) / 2, LAYER_WIDTH, LAYER_HEIGHT - CREDITS_TOP,
-          LETTER_EDGE_COLOR, MENU_COLOR1, buf);
+          0, MENU_COLOR2, buf); // index 0 is transparent: the background shows through
   const int height = bottom - top + kCreditsLines * CREDITS_LINE_HEIGHT;
   const int first = bottom - (creditsScroll / 2) % height; // the first line starts below the panel
   for (int i = 0; i < kCreditsLines; i++)
@@ -657,7 +657,7 @@ static void drawCredits()
     if (heading)
       str++;
     const int x = (LAYER_WIDTH - (int)strlen(str) * CREDITS_GLYPH) / 2;
-    drawCreditsString(str, x, y, top, bottom, heading ? SELECTED_COLOR2 : MENU_COLOR1);
+    drawCreditsString(str, x, y, top, bottom, heading ? SELECTED_COLOR2 : MENU_COLOR2);
   }
 }
 
@@ -689,9 +689,9 @@ void drawTitleMenu()
       const int grow = (6 + sctbl[(titleCnt * 16) & (DIV - 1)] / 24) / SCREEN_DIVISOR;
       drawBox(stageX[i], stageY[i], stageW[i] + grow, STG_BOX_SIZE + grow, SELECTED_COLOR1, SELECTED_COLOR2, buf);
       // The box's name would sit behind the title; only the endless modes are named, below it.
-      if (i > STAGE_NUM && i < QUIT_BOX)
+      if (i >= STAGE_NUM && i < QUIT_BOX)
       {
-        static const char *const modes[ENDLESS_STAGE_NUM] = {"", "HARD", "EXTREME", "INSANE"};
+        static const char *const modes[ENDLESS_STAGE_NUM] = {"ENDLESS", "HARD", "EXTREME", "INSANE"};
         drawMenuString(modes[i - STAGE_NUM], MENU_LINE2_Y, MENU_COLOR1, MENU_COLOR2);
       }
     }
