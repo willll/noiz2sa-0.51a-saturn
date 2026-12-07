@@ -5,16 +5,19 @@ Sega Saturn port of Kenta Cho's bullet-hell shooter, cross-compiled for SH-2 usi
 ## Build
 
 ```bash
-cmake -B build          # Configure (requires /opt/saturn toolchain)
-cmake --build build     # Compile → BuildDrop/noiz2sa.elf + CD image
+./build_and_deploy.sh --build-only   # Release CD image: BuildDrop/noiz2sa.cue + .bin
+./build_and_deploy.sh --test         # Build + full CTest suite (~8 min)
+./build_and_deploy.sh --saturn       # HW_DEBUG build uploaded to a real Saturn
 ```
+
+Or by hand: `cmake -B build [-DSRL_ROOT=<SaturnRingLib>]` then `cmake --build build`.
 
 Full options documented in [BUILD_GUIDE.md](BUILD_GUIDE.md). Key CMake flags:
 
 | Flag | Default | Notes |
 |------|---------|-------|
 | `SRL_MODE` | `NTSC` | `PAL` for PAL consoles |
-| `NOIZ2SA_SCREEN_DIVISOR` | `1` | `2`/`4` for lower resolution |
+| `NOIZ2SA_SCREEN_DIVISOR` | `2` | Divides the original 640x480 layout: `2` is the shipped 320x240 screen; `1`/`4` are untested |
 | `NOIZ2SA_ENABLE_SMOKE` | OFF | Afterimage trails on the slave CPU (~6 fps cost in heavy scenes on hardware) |
 | `DEBUG` | OFF | Debug logging |
 | `HW_DEBUG` | OFF | Hardware debug mode (no CD, embedded patterns) |
@@ -42,10 +45,10 @@ ctest                          # All tests (from build/)
 ctest -V                       # Verbose
 ```
 
-- **Collision/vector tests** – run under Mednafen Saturn emulator (SH-2 emulated). Requires `mednafen` on PATH.
-- **BulletML parity tests** – compiled and run natively (no emulator needed).
+- Nine of the ten tests build small Saturn test CDs and run them under Mednafen (SH-2 emulated). Requires `mednafen` on PATH.
+- `bulletml_all_xml_recursive_test` runs in Python on the host.
 
-See [Tests/BULLETML_PARITY_TEST_README.md](Tests/BULLETML_PARITY_TEST_README.md) for test details.
+See [../Tests/BULLETML_PARITY_TEST_README.md](../Tests/BULLETML_PARITY_TEST_README.md) for test details.
 
 ## Architecture
 
@@ -60,7 +63,7 @@ ship / shot      Player entity + bullets
 soundmanager     CDDA BGM + PCM SFX (ponesound/)
 ```
 
-Detailed drawing pipeline: [doc/DRAWING_SYSTEM.md](doc/DRAWING_SYSTEM.md).
+Detailed drawing pipeline: [DRAWING_SYSTEM.md](DRAWING_SYSTEM.md).
 
 ## Conventions
 
@@ -69,11 +72,11 @@ Detailed drawing pipeline: [doc/DRAWING_SYSTEM.md](doc/DRAWING_SYSTEM.md).
 - **Math**: Use `Fxp` (BulletML fixed-point) for bullet/position calculations — no floating-point on Saturn
 - **SRL namespaces**: Import via `using namespace SRL::Input/Logger/Types` at file scope
 - **Global state**: Extensive use of `extern` globals declared in `noiz2sa.h` — check there before adding new state
-- **Memory**: Manual `new`/`delete`; optional TLSF allocator (`SRL_MALLOC_METHOD=TLSF`)
+- **Memory**: Manual `new`/`delete` on the TLSF heap (`SRL_MALLOC_METHOD=TLSF`, the default); gameplay allocates nothing after loading
 
 ## BulletML Binary Format (.blb)
 
-Enemy patterns live in `noiz2sa_share/{boss,middle,zako}/` as `.blb` files (binary BulletML).
+Enemy patterns live in `noiz2sa_share/{boss,middle,zako}/` as BulletML XML, and in `noiz2sa_share/{boss,middle,zako}_blb/` as `.blb` files (binary BulletML) for the game.
 
 Convert XML ↔ binary:
 ```bash
@@ -81,7 +84,7 @@ python3 tools/bulletml_converter.py input.xml output.blb
 python3 tools/bulletml_converter.py noiz2sa_share/boss/ out/   # batch
 ```
 
-Format spec: [doc/BINARY_FORMAT.md](doc/BINARY_FORMAT.md).
+Format spec: [BINARY_FORMAT.md](BINARY_FORMAT.md).
 
 ## Emulator Testing
 
@@ -96,14 +99,13 @@ Build outputs a `.cue` file automatically if `xorrisofs` and `iso2raw` are avail
 
 Tests emit `[PERF_US]` / `[BLIT_US]` markers. Analyze with:
 ```bash
-python3 tools/perf_drop_report.py Tests/uts.log --fps-threshold 20 --top 10
+python3 tools/perf_drop_report.py Tests/logs/uts.log --fps-threshold 20 --top 10   # log of Tests/test_campaign.sh
 ```
 
 ## Key References
 
-- [README.md](README.md) — project overview, upstream history
-- [doc/DRAWING_SYSTEM.md](doc/DRAWING_SYSTEM.md) — rendering pipeline detail
-- [doc/BINARY_FORMAT.md](doc/BINARY_FORMAT.md) — .blb format spec
-- [BUILD_GUIDE.md](BUILD_GUIDE.md) — all CMake options and prerequisites
-- [tools/README.md](tools/README.md) — converter, performance scripts, emulator wrappers
-- [CD_GENERATION_GUIDE.md](CD_GENERATION_GUIDE.md) — producing a runnable CD image
+- [../README.md](../README.md) — project overview, upstream history
+- [DRAWING_SYSTEM.md](DRAWING_SYSTEM.md) — rendering pipeline detail
+- [BINARY_FORMAT.md](BINARY_FORMAT.md) — .blb format spec
+- [BUILD_GUIDE.md](BUILD_GUIDE.md) — all CMake options, prerequisites and the CD image
+- [../tools/README.md](../tools/README.md) — converter, performance scripts, emulator wrappers

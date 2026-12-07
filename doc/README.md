@@ -4,9 +4,8 @@ This folder is a navigation page for the Saturn port docs. The main project over
 
 ## Build and Packaging
 
-- [BUILD_GUIDE.md](BUILD_GUIDE.md) - Toolchain, build options, and configuration reference
-- [CD_GENERATION_GUIDE.md](CD_GENERATION_GUIDE.md) - ISO, BIN/CUE, and audio generation flow
-- [CMAKE_ENHANCEMENTS.md](CMAKE_ENHANCEMENTS.md) - Summary of the CMake build-system integration
+- [BUILD_GUIDE.md](BUILD_GUIDE.md) - Toolchain, `build_and_deploy.sh`, build options, CD image and music tracks
+- [AGENTS.md](AGENTS.md) - Short orientation for coding agents
 
 ## Hardware and Testing
 
@@ -16,7 +15,7 @@ This folder is a navigation page for the Saturn port docs. The main project over
 
 ## Runtime and Data Formats
 
-- [DRAWING_SYSTEM.md](DRAWING_SYSTEM.md) - Rendering pipeline and buffer architecture
+- [DRAWING_SYSTEM.md](DRAWING_SYSTEM.md) - How a frame reaches the screen, and rules learned on hardware
 - [BINARY_FORMAT.md](BINARY_FORMAT.md) - BulletML binary format specification
 - [../src/bulletml_binary/BINARY_PARSER_README.md](../src/bulletml_binary/BINARY_PARSER_README.md) - Header-only parser integration guide
 

@@ -26,8 +26,8 @@ Use HW_DEBUG mode when:
 ```bash
 cmake -B build_hw_debug -DHW_DEBUG=ON
 
-# Optional: Set which endless stage to boot (10-13)
-# Default: 10 (Stage 1)
+# Optional: Set which endless mode to boot (10-13)
+# Default: 10 (ENDLESS)
 cmake -B build_hw_debug -DHW_DEBUG=ON -DHW_DEBUG_ENDLESS_STAGE=11
 ```
 
@@ -37,7 +37,7 @@ cmake -B build_hw_debug -DHW_DEBUG=ON -DHW_DEBUG_ENDLESS_STAGE=11
 cmake --build build_hw_debug
 ```
 
-**Output**: `BuildDrop/noiz2sa.elf` + `BuildDrop/noiz2sa.bin`
+**Output**: `BuildDrop/noiz2sa.elf` + `cd/data/0.bin` (the binary uploaded to the cartridge; it replaces the release build's, so rebuild the release before making a CD image)
 
 ### Configuration Details
 
@@ -54,12 +54,12 @@ The `HW_DEBUG_ENDLESS_STAGE` option sets which stage to boot directly:
 
 | Value | Stage |
 |-------|-------|
-| 10 | Stage 1 (Zako) |
-| 11 | Stage 2 (Middle) |
-| 12 | Stage 3 (Boss) |
-| 13 | Stage 4 (Bonus) |
+| 10 | ENDLESS |
+| 11 | HARD |
+| 12 | EXTREME |
+| 13 | INSANE |
 
-Example: Boot directly to Boss stage
+Example: Boot directly to EXTREME
 ```bash
 cmake -B build_hw_debug -DHW_DEBUG=ON -DHW_DEBUG_ENDLESS_STAGE=12
 cmake --build build_hw_debug
@@ -79,7 +79,15 @@ cmake --build build_hw_debug
 
 ### Launch on Hardware
 
-Use the provided launch script:
+The usual way builds, uploads and follows the log in one step:
+
+```bash
+./build_and_deploy.sh --saturn                              # HW_DEBUG build + upload with ftx
+SATURN_PSU_IP=<psu-ip> ./build_and_deploy.sh --saturn       # also power-cycles through the PSU
+ENDLESS_STAGE=12 ./build_and_deploy.sh --saturn             # boot EXTREME
+```
+
+Or upload an existing build with SRL's launcher:
 
 ```bash
 ./tools/run_on_saturn.bat
@@ -529,5 +537,5 @@ HW_DEBUG builds typically have **identical performance** to normal builds becaus
 
 - [BUILD_GUIDE.md](BUILD_GUIDE.md) — All CMake configuration options
 - [AGENTS.md](AGENTS.md) — Development environment setup
-- [doc/DRAWING_SYSTEM.md](doc/DRAWING_SYSTEM.md) — Rendering pipeline
+- [DRAWING_SYSTEM.md](DRAWING_SYSTEM.md) — Rendering pipeline
 - https://github.com/willll/ESP-SaturnPSU_Control — Hardware control device

@@ -169,7 +169,7 @@ To use binary BulletML files in your Saturn port:
 3. Use `BulletMLParserBLB` to load `.blb` files
 4. Load patterns from binary files
 
-See `../doc/BINARY_PARSER_README.md` for C++ integration details.
+See [`../src/bulletml_binary/BINARY_PARSER_README.md`](../src/bulletml_binary/BINARY_PARSER_README.md) for C++ integration details.
 
 ## Performance Drop Report
 

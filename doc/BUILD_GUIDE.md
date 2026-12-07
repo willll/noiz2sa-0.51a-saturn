@@ -1,62 +1,65 @@
 # Noiz2sa Saturn - Build Guide
 
-This guide covers building the Saturn port of Noiz2sa using the CMake build system.
+This guide covers building the Saturn port of Noiz2sa with CMake.
 
 ## Prerequisites
 
-1. **Saturn Cross-Compilation Toolchain**
-   - sh-elf-gcc/g++ (recommend version 14.3.0+)
-   - newlib 4.4.0+
-   - binutils configured for sh-elf target
-   - Toolchain configuration file at `/opt/saturn/CMake/sega_saturn.cmake`
+- **Saturn toolchain:** sh-elf-gcc/g++ and binutils. CMake loads the toolchain file `sega_saturn.cmake`: from `CMAKE_MODULE_PATH` if set, else `/opt/saturn/CMake/sega_saturn.cmake`. The [saturn-docker](https://github.com/willll/saturn-docker) image has everything.
+- **SaturnRingLib (SRL):** found from `-DSRL_ROOT=<path>`, else the `SRL_INSTALL_ROOT` environment variable, else `./SaturnRingLib`. The choice is cached in the build folder. If the environment points at an older SRL copy, pass `-DSRL_ROOT` on the first configure.
+- **CD tools:** `IPMaker` (boot sector), `xorrisofs` (package `xorriso`, for the ISO), `iso2raw` (from SRL's `tools/bin`, for BIN/CUE) and `sox` (converts sound effects and music).
 
-2. **Environment Variables**
-   The following environment variables should be set (typically configured by the toolchain):
-   - `SATURN_ROOT` - Saturn SDK root directory
-   - `SATURN_COMMON` - Common Saturn build files
-   - `SATURN_CMAKE` - CMake module path
-   - `CC`, `CXX`, `AR`, `RANLIB`, `AS`, `OBJCOPY` - Compiler toolchain binaries
+SDL (`src/SDL/`) and the BulletML pattern code (`src/bulletml_binary/`) are in this repository and built with the game.
 
-3. **SaturnRingLib**
-   - Located in `SaturnRingLib/` subdirectory
-   - Pre-built libraries must exist:
-     - `SaturnRingLib/saturnringlib/libs/LIBCPK.A`
-     - `SaturnRingLib/saturnringlib/libs/SEGA_SYS.A`
-     - `SaturnRingLib/saturnringlib/libs/LIBCD.A`
-     - `SaturnRingLib/saturnringlib/libs/LIBSGL.A`
+## Everyday Commands
 
-3. **SDL Libraries**
-   - SDL_Saturn (submodule in `SDL/`)
-   - SDL_mixer_Saturn (submodule in `SDL_mixer/`)
-
-4. **BulletML Library**
-   - Source in `src/bulletml/`
-   - Built automatically by CMake
-
-## Quick Start
-
-### Basic Build
-
-The build system automatically uses the Saturn toolchain file at `/opt/saturn/CMake/sega_saturn.cmake`.
+`build_and_deploy.sh` wraps the CMake steps below:
 
 ```bash
-# Configure for Saturn target (toolchain auto-loaded)
-cmake -B build
-
-# Or explicitly specify the toolchain (optional)
-cmake -B build -DCMAKE_TOOLCHAIN_FILE=/opt/saturn/CMake/sega_saturn.cmake
-
-# Build the project
-cmake --build build
-
-# Output: build/noiz2sa.elf
+./build_and_deploy.sh --build-only   # release build: BuildDrop/noiz2sa.cue + .bin, nothing launched
+./build_and_deploy.sh                # release build, then run it in Mednafen
+./build_and_deploy.sh --test         # build and run the CTest suite (10 tests, ~8 min)
+./build_and_deploy.sh --saturn       # HW_DEBUG build, uploaded to a real Saturn (see HW_DEBUG_GUIDE.md)
+./build_and_deploy.sh --clean ...    # wipe the build folders first
 ```
 
-**Note**: The toolchain file is automatically included if not already specified. It configures:
-- Cross-compiler settings (sh-elf-gcc/g++)
-- Saturn-specific paths and environment
-- Build type flags (Debug/Release/etc.)
-- CMAKE_OBJCOPY for binary conversion
+The HW_DEBUG builds (`--saturn`, `--hw-debug-only`) also write `cd/data/0.bin`, the program the CD boots, and the test campaigns change `Tests/cd_bulletml/data/0.bin`. Run `--build-only` again before using the release CD image, and `git checkout Tests/cd_bulletml/data/0.bin` after tests.
+
+## Building with CMake
+
+```bash
+cmake -B build -DSRL_ROOT=/path/to/SaturnRingLib   # SRL_ROOT only if the default is wrong
+cmake --build build
+```
+
+One build produces everything:
+
+| File | What it is |
+|------|------------|
+| `BuildDrop/noiz2sa.elf` | The game, with symbols (and `noiz2sa.map`) |
+| `cd/data/0.bin` | The game as a raw binary, the CD's boot program |
+| `cd/data/IP.BIN` | CD boot sector, made by IPMaker |
+| `BuildDrop/noiz2sa.iso` | Data track (needs `xorrisofs`) |
+| `BuildDrop/noiz2sa.bin` + `noiz2sa.cue` | Full CD image with the music tracks (needs `iso2raw` and `sox`) |
+
+Run the `.cue` file, not the `.iso`: the ISO has no music. For example `mednafen BuildDrop/noiz2sa.cue`, or burn the `.cue` to a CD-R.
+
+### CD Image Steps
+
+The default build runs these targets in order; each can also be run on its own:
+
+| Target | Does |
+|--------|------|
+| `create_iso` | Packs `cd/data/` into `BuildDrop/noiz2sa.iso` with IP.BIN |
+| `create_bin_cue` | Turns the ISO into `noiz2sa.bin` + `noiz2sa.cue` (`tools/create_cue_header.sh`) |
+| `add_audio_to_bin_cue` | Appends the music as CD audio tracks (`tools/add_audio_tracks.sh`) |
+
+```bash
+cmake --build build --target create_iso
+```
+
+### Music
+
+The music tracks are in `cd/music/`. `cd/music/tracklist` sets their order: track 1 is data, then one line per audio track. Its order must match `musicTrackMap` in `src/soundmanager.cpp`. `tools/add_audio_tracks.sh` converts each file with sox to 44.1 kHz 16-bit stereo and keeps the result next to it as `<name>.raw`. Authors and licences are in `cd/music/CREDITS.md`.
 
 ### Common Build Configurations
 
@@ -106,6 +109,8 @@ cmake --build build
 | `SRL_MODE` | NTSC/PAL | NTSC | Video standard |
 | `SRL_FRAMERATE` | N / -N / 0 | -1 | VBlanks per frame: N = exactly N (1 = 60 fps, 2 = 30 fps), -N = at least N (a slow frame is not held to the next multiple), 0 = every vblank. -1 caps the game at 60 fps, -2 at 30. Each frame runs one game tick per vblank of the cap and is held for the tick time due (60 ticks per second, fewer with many bullets, as on PC/GP32), so a slow frame slows the game instead of making bullets jump |
 | `SRL_HIGH_RES` | ON/OFF | OFF | Enable high resolution mode |
+| `NOIZ2SA_SCREEN_DIVISOR` | 1/2/4 | 2 | Divides the original 640x480 layout: 2 gives the shipped 320x240 screen with a 160x240 playfield |
+| `NOIZ2SA_TATE` | 0/1/2 | 0 | Orientation when no options are saved: 0 normal, 1 TV turned clockwise, 2 anticlockwise |
 | `NOIZ2SA_ENABLE_SMOKE` | ON/OFF | OFF | Afterimage trails behind enemies and bonuses, faded by the slave CPU (light version, no smoke drift). Costs ~6 fps in heavy scenes on hardware (stage 12: 34.1 → 28.0) |
 
 ### Memory Settings
@@ -136,12 +141,6 @@ cmake --build build
 | `SRL_LOG_OUTPUT` | (varies) | (empty) | Log output method |
 | `SRL_DEBUG_MAX_LOG_LENGTH` | number | 80 | Max log message length |
 
-### Sound Settings
-
-| Option | Default | Description |
-|--------|---------|-------------|
-| `SRL_ENABLE_FREQ_ANALYSIS` | OFF | Enable frequency analysis |
-
 ### Custom Flags
 
 | Option | Type | Description |
@@ -156,7 +155,7 @@ The `HW_DEBUG` option enables a special build configuration for testing on real 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `HW_DEBUG` | ON/OFF | OFF | Enable hardware debug mode (no CD assets) |
-| `HW_DEBUG_ENDLESS_STAGE` | 10-13 | 10 | Endless stage to boot directly (10=Zako, 11=Middle, 12=Boss, 13=Bonus) |
+| `HW_DEBUG_ENDLESS_STAGE` | 10-13 | 10 | Endless mode to boot directly (10=ENDLESS, 11=HARD, 12=EXTREME, 13=INSANE) |
 
 **When HW_DEBUG=ON:**
 - BulletML patterns are embedded at compile time (no CD load)
@@ -170,7 +169,7 @@ The `HW_DEBUG` option enables a special build configuration for testing on real 
 # Hardware debug build
 cmake -B build_hw_debug -DHW_DEBUG=ON
 
-# Boot to Boss stage instead of default (Zako)
+# Boot to EXTREME instead of the default (ENDLESS)
 cmake -B build_hw_debug -DHW_DEBUG=ON -DHW_DEBUG_ENDLESS_STAGE=12
 
 # Build
@@ -182,203 +181,18 @@ cmake --build build_hw_debug
 
 **Complete HW_DEBUG documentation**: See [HW_DEBUG_GUIDE.md](HW_DEBUG_GUIDE.md)
 
-**Use Cases:**
-- Rapid iteration testing on real hardware without CD image overhead
-- Debugging collision or rendering issues in hardware context
-- Automated test campaigns with optional ESP-SaturnPSU_Control hardware power control
-- Verifying hardware compatibility before CD release
-
-## Build Process Details
-
-### 1. Configuration Phase
-
-CMake configures the project with your chosen options:
-
-```bash
-cmake -B build [OPTIONS]
-```
-
-This phase:
-- Validates SaturnRingLib installation
-- Checks for required libraries
-- Sets up compiler/linker flags
-- Generates build files
-- Displays configuration summary
-
-### 2. Compilation Phase
-
-CMake builds the project:
-
-```bash
-cmake --build build
-```
-
-This phase:
-- Compiles all source files
-- Links against BulletML, SDL, SDL_mixer, SaturnRingLib
-- Generates `noiz2sa.elf`
-
-**Automatic Post-Build Steps:**
-After successful compilation, the following happens automatically:
-- Creates `build/cd/data/` and `build/cd/music/` directories
-- Creates required metadata files (`ABS.TXT`, `BIB.TXT`, `CPY.TXT`)
-- Converts `noiz2sa.elf` → `build/cd/data/0.bin` (binary format)
-- Copies frequency analysis DSP (if `SRL_ENABLE_FREQ_ANALYSIS=ON`)
-
-**Build Outputs:**
-- `build/noiz2sa.elf` - Main executable (ELF format)
-- `build/cd/data/0.bin` - Binary format for Saturn CD
-- `build/cd/data/` - Asset directory with all required files
-- `build/cd/music/` - Music asset directory
-- `build/noiz2sa.map` - Linker map file
-
-### 3. ISO Image Creation (Automatic)
-
-Saturn ISO image creation is now **automatic** during the default build if `xorrisofs` is available:
-
-```bash
-# Install xorrisofs (one-time setup)
-apt-get install xorriso      # Linux
-brew install xorriso         # macOS
-
-# Build normally - ISO generation happens automatically
-cmake -B build
-cmake --build build
-```
-
-**Output files created automatically:**
-- `BuildDrop/noiz2sa.iso` - Saturn CD-ROM image
-- `BuildDrop/noiz2sa.cue` - CUE sheet for burning/emulation
-- `BuildDrop/noiz2sa.bin` - CD data (if iso2raw available)
-
-**For complete details on CD generation**, see [CD_GENERATION_GUIDE.md](CD_GENERATION_GUIDE.md)
-- `IP.BIN` file in `SaturnRingLib/modules/sgl/`
-
-**Testing the ISO:**
-- Load in Mednafen: `mednafen build/noiz2sa.cue`
-- Load in SSF: Open `build/noiz2sa.iso`
-- Load in Yabause/Kronos: Open `build/noiz2sa.cue`
-- Burn to CD-R: Use the `.cue` file with burning software
-
-## Source Organization
-
-### Game Sources (`src/`)
-
-All game logic and rendering code:
-- `noiz2sa.cpp` - Main game loop
-- `ship.cpp` - Player ship
-- `shot.cpp` - Projectile system
-- `foe.cc` - Enemy entities
-- `barragemanager.cc` - Bullet pattern manager
-- `screen.cpp` - Display rendering
-- `background.cpp` - Background effects
-- `soundmanager.cpp` - Audio system
-- And more...
-
-### BulletML (`src/bulletml/`)
-
-Bullet pattern library and binary format support:
-- Original XML parser
-- Binary format parser (`bulletml_binary/`)
-- Python converter (`bulletml_binary/bulletml_converter.py`)
-
-### SaturnRingLib Integration
-
-Automatically included sources:
-- `SaturnRingLib/modules/sgl/SRC/workarea.c` - SGL workspace
-- `SaturnRingLib/modules/sgl/SRC/preloader.cxx` - C++ initialization
-- `SaturnRingLib/modules/tlsf/tlsf.c` - Optional TLSF allocator
-
 ## Troubleshooting
 
-### CMake Can't Find SaturnRingLib
-
-**Error**: `SaturnRingLib not found at: ...`
-
-**Solution**: Ensure SaturnRingLib is properly initialized:
-```bash
-git submodule update --init --recursive
-```
-
-### Missing Libraries
-
-**Error**: `Could not find LIBSGL.A`
-
-**Solution**: Build SaturnRingLib libraries first:
-```bash
-cd SaturnRingLib/saturnringlib
-make
-```
-
-### Linker Errors (undefined references)
-
-**Error**: `undefined reference to '_exit'`, `_sbrk`, etc.
-
-**Solution**: These are Saturn-specific syscalls. Ensure your toolchain includes:
-- Proper `crt0.s` startup file
-- `Saturn.lnk` linker script
-- Newlib syscall stubs
-
-### Configuration Summary Not Showing
-
-**Issue**: Build works but no "SaturnRingLib Configuration" output
-
-**Solution**: This is normal - the summary only appears during CMake configuration:
-```bash
-cmake -B build  # Summary appears here
-```
-
-## Advanced Usage
-
-### Changing Options Without Reconfiguring
-
-```bash
-# Use ccmake for interactive configuration
-ccmake build
-
-# Or cmake-gui
-cmake-gui build
-```
-
-### Parallel Builds
-
-```bash
-# Use all CPU cores
-cmake --build build -j$(nproc)
-```
-
-### Verbose Build Output
-
-```bash
-cmake --build build --verbose
-```
-
-### Clean Build
-
-```bash
-rm -rf build
-cmake -B build
-cmake --build build
-```
-
-### Build with Specific Generator
-
-```bash
-# Use Ninja instead of Make
-cmake -B build -G Ninja
-cmake --build build
-```
+- **`SaturnRingLib not found`:** pass `-DSRL_ROOT=<path>`, or fix `SRL_INSTALL_ROOT`.
+- **A changed default in `CMakeLists.txt` has no effect:** cached values win over new defaults. Reconfigure with `cmake --fresh -B build` (`build_and_deploy.sh` does this for release builds).
+- **No `.bin`/`.cue`, only the `.iso`:** `iso2raw` is missing; the configure step prints where it looked.
+- **The CD image has no music:** `sox` is missing.
+- **Configuration summary:** printed by the configure step (`cmake -B build`), not by the build.
 
 ## Related Documentation
 
-- [BUILD_SYSTEM_SUMMARY.md](BUILD_SYSTEM_SUMMARY.md) - CMake and build system summary
-- [src/bulletml_binary/BINARY_PARSER_README.md](src/bulletml_binary/BINARY_PARSER_README.md) - Binary BulletML format
-- SaturnRingLib docs: [../SaturnRingLib/readme.md](../SaturnRingLib/readme.md)
-- [README.md](README.md) - Project overview
-
-## Support
-
-For build issues specific to:
-- **SaturnRingLib**: See `../SaturnRingLib/Documentation/`
-- **BulletML**: See `src/bulletml/`
-- **Saturn toolchain**: Consult your toolchain documentation
+- [HW_DEBUG_GUIDE.md](HW_DEBUG_GUIDE.md) - Building for and running on a real Saturn
+- [../src/bulletml_binary/BINARY_PARSER_README.md](../src/bulletml_binary/BINARY_PARSER_README.md) - Binary BulletML parser
+- [BINARY_FORMAT.md](BINARY_FORMAT.md) - Binary BulletML format
+- [../README.md](../README.md) - Project overview
+- SaturnRingLib: its own `readme.md` and `Documentation/` folder
