@@ -879,6 +879,21 @@ void setScreenOrientation(int orientation)
   setBackgroundOrientation(orientation);
 }
 
+bool startBufCopy()
+{
+  if (panelLayerVram == nullptr || screenOrientation != SCREEN_NORMAL)
+  {
+    return false;
+  }
+  startBufDma(reinterpret_cast<uint32_t>(panelLayerVram) + PANEL_LAYER_PLAYFIELD_X, PANEL_LAYER_WIDTH);
+  return true;
+}
+
+void waitBufCopy()
+{
+  waitPlayfieldDma();
+}
+
 /** @brief Presents the current frame to the display. */
 void flipScreen()
 {

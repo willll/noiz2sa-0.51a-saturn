@@ -476,6 +476,7 @@ set(SOURCES_NOIZ2SA
   src/rand.cpp
   src/attractmanager.cpp
   src/loading_screen.cpp
+  src/loading_anim.cpp
   src/soundmanager.cpp
   src/background.cpp
   src/foe.cc
