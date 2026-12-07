@@ -249,19 +249,6 @@ else
   echo "  ✗ FAIL — p1 FPS $p1_fps < threshold $FPS_THRESHOLD (target: 30)"
 fi
 
-# Run perf_drop_report if available
-if command -v python3 &>/dev/null && [[ -f "tools/perf_drop_report.py" ]]; then
-  echo ""
-  echo " Per-iteration drop report (fps-threshold=$FPS_THRESHOLD, top 5 worst windows):"
-  for f in "$LOG_DIR"/${VARIANT_TAG}_iter*.log; do
-    [[ -f "$f" ]] || continue
-    echo "  ── $(basename "$f") ──"
-    python3 tools/perf_drop_report.py "$f" \
-      --fps-threshold "$FPS_THRESHOLD" \
-      --top 5 2>/dev/null | sed 's/^/    /' || true
-  done
-fi
-
 # Summary CSV
 CSV="$LOG_DIR/summary.csv"
 echo "variant,iter,fps_mean,fps_min,fps_max" > "$CSV"

@@ -248,13 +248,11 @@ USB device reset successfully
 ========== PHASE 4: MONITOR INITIALIZATION ==========
 [InitComms] FTDI device initialized successfully.
 [DoConsole] Entering debug console mode...
-INFO : [TRACE] initSDL: surfaces bound
-INFO : [TRACE] initSDL: palette done
-INFO : [TRACE] initSDL: panel/smoke done
-INFO : [TRACE] initSDL: complete
+INFO : [SCREEN] buf=0x606b05c HWRAM-32bit  HWRAM free after: 255620
+INFO : [INIT_TRACE] initSDL: palette done
+INFO : [INIT_TRACE] initSDL: panels/smoke done
 INFO : [HW_DEBUG] Skipping CD-backed sprite loading
-INFO : [MAIN] Sound disabled for startup
-INFO : [TRACE] main: initFirst begin
+INFO : [MAIN] Sound disabled
 INFO : [INIT] First initialization starting
 INFO : [BARRAGE] Type 0: Loaded 18 patterns
 INFO : [BARRAGE] Type 1: Loaded 23 patterns
@@ -262,14 +260,13 @@ INFO : [BARRAGE] Type 2: Loaded 32 patterns
 INFO : [INIT] First initialization complete
 INFO : [HW_DEBUG] Skipping title/menu and booting directly into endless stage 10
 INFO : [STATE] Entering IN_GAME (stage 10)
-INFO : [BACKGROUND] NBG0 VRAM addr=0x25e20000 size=262144
-INFO : [BACKGROUND] Allocating CPU background buffers (minimal mode)
-INFO : [BACKGROUND] bg buffers allocated OK
-INFO : [BACKGROUND] NBG0 enabled priority=2 transparent=off base=0xffff
+INFO : [BACKGROUND] NBG0 VRAM addr=0x25e20000 size=131072 mode=8-bit container=512x256
+INFO : [BACKGROUND] NBG0 enabled priority=2 transparent=off palette bank=2
 INFO : [STATE] IN_GAME (stage 10) ready - Starting gameplay
+INFO : [ALLOC_STRESS] baseline captured bulletml_heap_allocs=1073
 [MONITOR] ✓ Game initialization complete — starting alloc-stress window (90s)
-INFO : [GAMEPAD] Gamepad initialized successfully
 INFO : [MAIN] Main game loop starting
+INFO : [HEARTBEAT] ms=... tick=... status=1 fps=... (one a second)
 [MONITOR] Alloc-stress window complete
 
 ========================================
@@ -284,46 +281,53 @@ Alloc:    PASS — 0 runtime allocation violations in 90s gameplay window
 
 ## DEV_CART Console Output Interpretation
 
-When running on real hardware, DEV_CART console output provides detailed startup traces. Key markers to watch:
+The messages below are the game's own (`src/`), as a HW_DEBUG build prints them at INFO
+level. Many `[MAIN_TRACE]`, `[INIT_TRACE]` and `[INIT-BARRAGE]` lines between them only
+trace progress.
 
 ### Initialization Sequence
 
-| Log Message | What It Means | Status |
-|---|---|---|
-| `[TRACE] initSDL: SDL_Init(video) done` | SDL video subsystem initialized | ✅ Normal |
-| `[TRACE] initSDL: surfaces bound` | Frame buffer surfaces created | ✅ Normal |
-| `[TRACE] initSDL: palette done` | Color palette initialized | ✅ Normal |
-| `[TRACE] initSDL: panel/smoke done` | UI panels and effects loaded | ✅ Normal |
-| `[HW_DEBUG] Skipping CD-backed sprite loading` | CD sprites not loaded (expected in HW_DEBUG) | ✅ Normal |
-| `[TRACE] main: initFirst begin` | Game state initialization started | ✅ Normal |
-| `[BARRAGE] Type 0: Loaded N patterns` | Enemy patterns embedded in binary | ✅ Normal |
-| `[STATE] Entering IN_GAME (stage 10)` | Game reached playable state | ✅ **Success** |
-| `[STATE] IN_GAME (stage 10) ready - Starting gameplay` | Game loop active, ready for input | ✅ **Success** |
-| `[GAMEPAD] Gamepad initialized successfully` | Controller detected and ready | ✅ Normal |
-| `[MAIN] Main game loop starting` | Main loop ticking (game is running) | ✅ **Success** |
+| Log Message | What It Means |
+|---|---|
+| `[SCREEN] buf=0x... HWRAM-32bit` | Playfield buffer allocated in HWRAM |
+| `[INIT_TRACE] initSDL: palette done`, `... panels/smoke done` | Screen layers set up |
+| `[HW_DEBUG] Skipping CD-backed sprite loading` | Expected in HW_DEBUG |
+| `[INIT] First initialization starting` | Preferences, random seed and patterns load next |
+| `[BARRAGE] Type 0: Loaded 18 patterns` (then types 1 and 2: 23 and 32) | All embedded patterns parsed |
+| `[INIT] First initialization complete` | Loading done |
+| `[STATE] Entering IN_GAME (stage 10)` | The stage is being set up |
+| `[STATE] IN_GAME (stage 10) ready - Starting gameplay` | **Ready**: `test_hardware_full.sh` waits for this (`GAME_READY_REGEX`) |
+| `[ALLOC_STRESS] baseline captured bulletml_heap_allocs=N` | Allocation count recorded; any later growth is a violation |
+| `[MAIN] Main game loop starting` | The game is running |
+| `[GAMEPAD] No gamepad detected` (warning) | Normal on a rig without a pad; the game keeps running |
 
-### Error/Warning Messages
+### Failure Messages
 
-| Log Message | What It Means | Action |
-|---|---|---|
-| `ERROR: HighWorkRam allocation failed` | Out of work RAM | 🔴 **FAIL** — Insufficient VRAM or work RAM |
-| `ERROR: Allocation violation detected` | Heap corruption or double-free | 🔴 **FAIL** — Memory management bug |
-| `[WARN] Pattern load failed: boss/pattern_01.blb` | Embedded pattern missing/corrupted | 🔴 **FAIL** — Rebuild with correct BulletML |
-| `[SYNC_HANG]` or no output for >10s | Synchronization stall (emulator-only issue) | ⚠️ **Skip on hardware** — Use test script instead |
+| Log Message | What It Means |
+|---|---|
+| `[ALLOC_STRESS] RUNTIME ALLOC DURING GAMEPLAY: +N BulletML heap allocs ...` | A BulletML pool ran empty during play. `test_hardware_full.sh` counts these as violations |
+| `[HW_DEBUG] Failed to parse embedded BulletML file: ...` (fatal) | A pattern is corrupt; the build stops. Reconvert the `.blb` files |
+| `[BARRAGE] Failed to parse BulletML file: ...` (fatal, CD builds) | That pattern is skipped |
+| `[SCREEN] Failed to allocate frame buffers`, `[FOE] Failed to allocate foe[N] pool`, `[BACKGROUND] Failed to allocate VDP2 background layer` (fatal) | Out of memory at start-up |
+| `[BML-PREALLOC] FAILED`, `[TASK_POOL] pool FAILED`, `[FOECMD_POOL] Preallocation ... failed` (warnings) | A start-up pool is short; expect `ALLOC_STRESS` violations in play |
+| No output at all after the upload | The game froze, or the cartridge link dropped (`usb bulk read failed`): power-cycle and retry |
 
-### Performance Indicators
+### Speed: the Heartbeat Line
 
-Watch for these in the gameplay window:
+Once a second the game prints a `[HEARTBEAT]` line:
 
 ```
-INFO : [PERF_US] Frame: 16.5ms (60 FPS target)
-INFO : [BLIT_US] Render: 14.3ms
-INFO : [ALLOC] HighWorkRam: 2048 KB free
+INFO : [HEARTBEAT] ms=... tick=... status=1 fps=28.26 ... perf(total=... move=... draw=... sync=...) worst(total=... ...) entities(avg=... peak=...) bullets(avg=... peak=... live=...)
 ```
 
-- **Frame time < 20ms**: Good performance (60 FPS)
-- **Render time < 15ms**: Rendering efficient
-- **Free VRAM decreasing over time**: Check for leaks
+- `status`: 0 title, 1 in game, 2 game over, 3 stage clear, 4 pause. Compare speeds only
+  over `status=1` lines.
+- `fps`: frames drawn per second.
+- `perf(...)`: average time per frame, in microseconds, split into game logic (`move`),
+  drawing (`draw`) and waiting for the display (`sync`); `worst(...)` is the slowest frame.
+- `bml=a/b`: BulletML allocation failures (latched flag / count); anything but `0/0` is a problem.
+
+Remember that HW_DEBUG builds are slower than release builds (see Performance Notes).
 
 ## Allocation Stress Testing
 
@@ -339,12 +343,11 @@ The hardware test script runs a **90-second gameplay window** by default (`GAMEP
 ✅ **PASS** when:
 - Game reaches `IN_GAME` state without crashes
 - No allocation violations logged in the gameplay window
-- Main loop continues ticking throughout
-- Render performance stays consistent (no frame glitches)
+- `[HEARTBEAT]` lines keep coming (only a warning unless `REQUIRE_HEARTBEAT=1`)
 
 ❌ **FAIL** when:
 - Hang/stall during initialization (no output for >10s)
-- `ERROR: Allocation violation` appears in console
+- `[ALLOC_STRESS] RUNTIME ALLOC DURING GAMEPLAY` appears in console
 - Crash (console stops outputting mid-gameplay)
 - Gameplay loop stops before the window ends
 

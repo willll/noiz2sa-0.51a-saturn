@@ -10,6 +10,21 @@ This guide covers building the Saturn port of Noiz2sa with CMake.
 
 SDL (`src/SDL/`) and the BulletML pattern code (`src/bulletml_binary/`) are in this repository and built with the game.
 
+### Required SaturnRingLib
+
+- **Branch:** [SaturnRingLib](https://github.com/ReyeMe/SaturnRingLib) `features/UTs` (built and tested at `b7ca056`, December 2026).
+- **SaturnMathPP with the shift fix:** SRL pins its `modules/SaturnMathPP` submodule at `32e61f4`, whose `SaturnMath::Hardware::ArithmeticShiftRight` rounds negative values toward zero for shifts above 2. The game needs it to round down, as the SH-2's `shar` does; without that, some title and menu letters are drawn broken. The fix is upstream ([SaturnMathPP](https://github.com/robertoduarte/SaturnMathPP) PR #15, commit `0da06f0` on `main`). The tested setup is that fix on top of the `fix/standalone-header-includes` branch:
+
+  ```bash
+  cd SaturnRingLib/modules/SaturnMathPP
+  git fetch origin
+  git checkout -b noiz2sa 89b910d   # origin/fix/standalone-header-includes
+  git cherry-pick 0da06f0           # the ArithmeticShiftRight fix from origin/main
+  ```
+
+  Newer SaturnMathPP `main` also has the fix but hasn't been tested with the game. The build does not detect a missing fix: check the letters on the title screen.
+- **CPU profiler:** the `profiler` preset needs SRL's `feature/profiling` branch instead, which has `srl_profiler.hpp` and the `srl_prof*.py` scripts (see the README).
+
 ## Everyday Commands
 
 `build_and_deploy.sh` wraps the CMake steps below:
@@ -65,7 +80,7 @@ The music tracks are in `cd/music/`. `cd/music/tracklist` sets their order: trac
 
 #### Debug Build
 ```bash
-cmake -B build -DDEBUG=1 -DSRL_LOG_LEVEL=4
+cmake -B build -DDEBUG=ON -DSRL_LOG_LEVEL=INFO -DSRL_LOG_OUTPUT=EMULATOR   # logs in the Mednafen console
 cmake --build build
 ```
 
@@ -80,12 +95,6 @@ cmake --build build
 cmake -B build \
     -DCMAKE_BUILD_TYPE=Release \
     -DSRL_CUSTOM_CCFLAGS="-O3 -ffast-math -funroll-loops"
-cmake --build build
-```
-
-#### TLSF Memory Allocator
-```bash
-cmake -B build -DSRL_MALLOC_METHOD=TLSF
 cmake --build build
 ```
 
@@ -122,14 +131,14 @@ cmake --build build
 | `SGL_MAX_POLYGONS` | 1200 | Maximum polygons per frame (keep ≥ 1200: smaller values break SGL) |
 | `SGL_MAX_EVENTS` | 1 | Maximum SGL events (unused by the game and SRL) |
 | `SGL_MAX_WORKS` | 1 | Maximum SGL work units (unused by the game and SRL) |
-| `SRL_MALLOC_METHOD` | (empty) | Set to "TLSF" for TLSF allocator |
+| `SRL_MALLOC_METHOD` | TLSF | Heap allocator. Any other value selects SRL's simple first-fit allocator, which made pattern loading about 4x slower (47 s against 11 s in Mednafen) |
 
 ### CD Subsystem
 
 | Option | Default | Description |
 |--------|---------|-------------|
 | `SRL_MAX_CD_BACKGROUND_JOBS` | 1 | Concurrent CD operations |
-| `SRL_MAX_CD_FILES` | 255 | Maximum open CD files |
+| `SRL_MAX_CD_FILES` | 100 | Maximum open CD files. Fixed: `CMakeLists.txt` forces it, so `-D` has no effect |
 | `SRL_MAX_CD_RETRIES` | 5 | CD read retry attempts |
 
 ### Debug Settings
@@ -137,9 +146,9 @@ cmake --build build
 | Option | Values | Default | Description |
 |--------|--------|---------|-------------|
 | `DEBUG` | ON/OFF | OFF | Enable debug mode |
-| `SRL_LOG_LEVEL` | 0-4 or empty | (empty) | Logging verbosity |
-| `SRL_LOG_OUTPUT` | (varies) | (empty) | Log output method |
-| `SRL_DEBUG_MAX_LOG_LENGTH` | number | 80 | Max log message length |
+| `SRL_LOG_LEVEL` | TRACE, TESTING, INFO, WARNING, FATAL, NONE | WARNING | Lowest level that is printed (a name, not a number) |
+| `SRL_LOG_OUTPUT` | NONE, EMULATOR, DEV_CART | NONE | Where logs go: nowhere, the Mednafen console, or the USB cartridge |
+| `SRL_DEBUG_MAX_LOG_LENGTH` | number | 120 | Max log message length |
 
 ### Custom Flags
 

@@ -97,10 +97,10 @@ Build outputs a `.cue` file automatically if `xorrisofs` and `iso2raw` are avail
 
 ## Performance Analysis
 
-Tests emit `[PERF_US]` / `[BLIT_US]` markers. Analyze with:
-```bash
-python3 tools/perf_drop_report.py Tests/logs/uts.log --fps-threshold 20 --top 10   # log of Tests/test_campaign.sh
-```
+HW_DEBUG runs (and other builds logging at INFO level) print `[HEARTBEAT]` lines with `fps=` and the average
+microseconds per frame (`perf(total= move= draw= sync=)`); compare `status=1` (in game)
+lines only. Fields: [HW_DEBUG_GUIDE.md](HW_DEBUG_GUIDE.md), "Speed: the Heartbeat Line".
+Measure speed with `HW_DEBUG=OFF`: debug builds are slower.
 
 ## Key References
 

@@ -238,18 +238,21 @@ See [doc/HW_DEBUG_GUIDE.md](doc/HW_DEBUG_GUIDE.md) for complete instructions, in
 
 ### CPU Profiler Build
 
-The `profiler` preset builds the normal game with SaturnRingLib's CPU profiler (`srl_profiler.hpp`). Functions in the gameplay hot path (`foe.cc`, `foecommand.cc`, `barragemanager.cc`, `screen.cpp`, `background.cpp`) are timed on both SH-2s, and a report is streamed over the DevCart every 60 frames. Time spent in files that aren't instrumented counts toward the instrumented function that called them.
+The `profiler` preset builds the normal game with SaturnRingLib's CPU profiler (`srl_profiler.hpp`). The profiler is only on SaturnRingLib's `feature/profiling` branch: build with `-DSRL_ROOT` pointing at a checkout of that branch (see [doc/BUILD_GUIDE.md](doc/BUILD_GUIDE.md#required-saturnringlib)). Functions in the gameplay hot path (`foe.cc`, `foecommand.cc`, `barragemanager.cc`, `screen.cpp`, `background.cpp`) are timed on both SH-2s, and a report is streamed over the DevCart every 60 frames. Time spent in files that aren't instrumented counts toward the instrumented function that called them.
 
 ```bash
 cmake --preset profiler
 cmake --build --preset profiler
 
-# On the rig: start the DevCart relay, record, then read the result
+# On the rig: start the DevCart relay, record, then read the result.
+# SRL = the profiling checkout the build used (SRL_ROOT in build-profiler/CMakeCache.txt),
+# not $SRL_INSTALL_ROOT, which can point at another copy.
+SRL=/path/to/SaturnRingLib-profiling
 ftx -g 1234 &
-python3 $SRL_INSTALL_ROOT/tools/scripts/srl_prof_capture.py capture.bin --seconds 30
-python3 $SRL_INSTALL_ROOT/tools/scripts/srl_prof.py BuildDrop/noiz2sa.elf capture.bin
+python3 $SRL/tools/scripts/srl_prof_capture.py capture.bin --seconds 30
+python3 $SRL/tools/scripts/srl_prof.py BuildDrop/noiz2sa.elf capture.bin
 # Frame timeline for ui.perfetto.dev
-python3 $SRL_INSTALL_ROOT/tools/scripts/srl_prof.py BuildDrop/noiz2sa.elf capture.bin --format perfetto -o trace.json
+python3 $SRL/tools/scripts/srl_prof.py BuildDrop/noiz2sa.elf capture.bin --format perfetto -o trace.json
 ```
 
 - Read the capture with the same `BuildDrop/noiz2sa.elf` that recorded it. Every preset writes to `BuildDrop/`, so rebuilding another preset replaces it.

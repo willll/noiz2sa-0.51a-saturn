@@ -39,7 +39,7 @@ All multi-byte values are stored in **little-endian** format.
 ```
 Offset | Size | Type    | Field          | Description
 -------|------|---------|----------------|---------------------------
-0x00   | 4    | char[4] | magic          | Magic number: "BLB\\0" (BulletML Binary)
+0x00   | 4    | char[4] | magic          | Magic number: "BLB\0" (BulletML Binary)
 0x04   | 2    | uint16  | version        | Format version (currently 1)
 0x06   | 1    | uint8   | orientation    | 0=vertical, 1=horizontal
 0x07   | 1    | uint8   | flags          | Reserved for future use (set to 0)
@@ -107,7 +107,7 @@ Offset | Size | Type    | Field          | Description
 0x00   | 1    | uint8   | node_type      | Node type (see enum below)
 0x01   | 1    | uint8   | value_type     | Value type: 0=none, 1=aim, 2=absolute, 3=relative, 4=sequence
 0x02   | 2    | uint16  | child_count    | Number of child nodes
-0x04   | 4    | uint32  | ref_id         | Reference ID (for *Ref nodes, 0xFFFFFFFF if not a ref)
+0x04   | 4    | uint32  | ref_id         | Label number within its kind (bullet, action or fire), on labelled definitions and on *Ref nodes; 0xFFFFFFFF otherwise
 0x08   | 4    | uint32  | value_string_id| String table index for value/formula (0xFFFFFFFF if no value)
 0x0C   | 4    | uint32  | label_string_id| String table index for label (0xFFFFFFFF if no label)
 0x10   | variable | Node[] | children       | Array of child nodes (recursive)
@@ -166,44 +166,44 @@ XML:
 </bulletml>
 ```
 
-Binary representation (hexadecimal):
+Binary representation (hexadecimal), as `tools/bulletml_converter.py` writes it (155 bytes):
 ```
-Header:
+Header (24 bytes):
 42 4C 42 00  01 00  00  00    "BLB\0" version=1 orientation=vertical flags=0
-18 00 00 00  XX XX XX XX      string_table_offset refmap_offset
-YY YY YY YY  ZZ ZZ ZZ ZZ      tree_offset file_size
+18 00 00 00  27 00 00 00      string_table_offset=24 refmap_offset=39
+3B 00 00 00  9B 00 00 00      tree_offset=59 file_size=155
 
-String Table:
+String Table (offset 24):
 03 00 00 00                   string_count=3
-03 00 74 6F 70                "top" (length=3)
-01 00 30                      "0" (length=1)
-01 00 31                      "1" (length=1)
+03 00 74 6F 70                "top" (id=0)
+01 00 30                      "0" (id=1)
+01 00 31                      "1" (id=2)
 
-Reference Maps:
+Reference Maps (offset 39):
 00 00 00 00                   bullet_count=0
 01 00 00 00                   action_count=1
-00 00 00 00  01 00 00 00      label="top"(id=0) node_id=1
+00 00 00 00  01 00 00 00      label="top"(string id 0) node_id=1 (the action, second node depth-first)
 00 00 00 00                   fire_count=0
 
-Node Tree:
-00 00  00 00  01 00           node_type=bulletml value_type=none child_count=1
+Node Tree (offset 59), 16 bytes a node, depth-first:
+00 00 01 00                   node_type=bulletml value_type=none child_count=1
 FF FF FF FF  FF FF FF FF      ref_id=none value_string_id=none
 FF FF FF FF                   label_string_id=none
-  02 00  00 00  01 00         node_type=action value_type=none child_count=1
-  FF FF FF FF  FF FF FF FF    ref_id=none value_string_id=none
+  02 00 01 00                 node_type=action value_type=none child_count=1
+  00 00 00 00  FF FF FF FF    ref_id=0 (first action label) value_string_id=none
   00 00 00 00                 label_string_id="top"(id=0)
-    03 00  00 00  03 00       node_type=fire value_type=none child_count=3
+    03 00 03 00               node_type=fire value_type=none child_count=3
     FF FF FF FF  FF FF FF FF  ref_id=none value_string_id=none
-    FF FF FF FF                label_string_id=none
-      11 00  00 00  00 00     node_type=direction value_type=none child_count=0
+    FF FF FF FF               label_string_id=none
+      11 00 00 00             node_type=direction value_type=none child_count=0
       FF FF FF FF  01 00 00 00 ref_id=none value_string_id="0"(id=1)
-      FF FF FF FF              label_string_id=none
-      12 00  00 00  00 00     node_type=speed value_type=none child_count=0
+      FF FF FF FF             label_string_id=none
+      12 00 00 00             node_type=speed value_type=none child_count=0
       FF FF FF FF  02 00 00 00 ref_id=none value_string_id="1"(id=2)
-      FF FF FF FF              label_string_id=none
-      01 00  00 00  00 00     node_type=bullet value_type=none child_count=0
+      FF FF FF FF             label_string_id=none
+      01 00 00 00             node_type=bullet value_type=none child_count=0
       FF FF FF FF  FF FF FF FF ref_id=none value_string_id=none
-      FF FF FF FF              label_string_id=none
+      FF FF FF FF             label_string_id=none
 ```
 
 ## Parsing Algorithm
@@ -219,10 +219,9 @@ FF FF FF FF                   label_string_id=none
 
 ## Size Comparison
 
-Typical size reduction compared to XML:
-- Simple files: 50-70% smaller
-- Complex files: 60-80% smaller
-- Files with many formulas: 40-60% smaller
+Measured on this game's 73 patterns: 79,914 bytes of XML become 53,689 bytes of `.blb`,
+about a third smaller (26-38% per file). Formulas are stored as text in the string table,
+so they save little.
 
 ## Compatibility Notes
 
