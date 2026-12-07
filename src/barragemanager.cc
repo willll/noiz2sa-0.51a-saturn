@@ -251,13 +251,11 @@ static int readBulletMLFiles(const char *dirPath, Barrage brg[]) {
     SRL::System::Exit(1);
   }
 
-  int phaseBase = 35;
-  int phaseSpan = 20;
-  if (strcmp(dirPath, "MIDDLE") == 0) {
-    phaseBase = 55;
-  } else if (strcmp(dirPath, "BOSS") == 0) {
-    phaseBase = 75;
-  }
+  // The bar runs over all three directories, loaded ZAKO, MIDDLE, BOSS.
+  constexpr int zakoNum = sizeof(kZakoBlbNames) / sizeof(kZakoBlbNames[0]);
+  constexpr int middleNum = sizeof(kMiddleBlbNames) / sizeof(kMiddleBlbNames[0]);
+  constexpr int allNum = zakoNum + middleNum + sizeof(kBossBlbNames) / sizeof(kBossBlbNames[0]);
+  const int filesBefore = knownNames == kZakoBlbNames ? 0 : knownNames == kMiddleBlbNames ? zakoNum : zakoNum + middleNum;
 
   SRL::Logger::LogInfo("[BARRAGE] ChangeDir root begin: %s", dirPath);
   SRL::Cd::ChangeDir((char *)nullptr);
@@ -273,7 +271,7 @@ static int readBulletMLFiles(const char *dirPath, Barrage brg[]) {
     const char *resolvedName = knownNames[entryIndex];
     char step[64];
     snprintf(step, sizeof(step), "Loading %s %d/%d", dirPath, entryIndex + 1, knownNameCount);
-    updateLoadingProgress(step, phaseBase + ((entryIndex + 1) * phaseSpan) / knownNameCount);
+    updateLoadingProgress(step, LOAD_PERCENT(LOAD_BARRAGES, LOAD_TITLE, filesBefore + entryIndex + 1, allNum));
 
     if (entryIndex >= 13) {
       SRL::Logger::LogInfo("[BARRAGE] Loading late entry: %s/%s (%d/%d)", dirPath, resolvedName, entryIndex + 1, knownNameCount);

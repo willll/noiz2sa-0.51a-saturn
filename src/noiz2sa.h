@@ -87,5 +87,13 @@ void initStageClear();
  * @param percent Progress percentage in the range 0-100.
  */
 void updateLoadingProgress(const char *step, int percent);
+// Where each boot phase starts on the loading bar, in boot order; a phase fills the bar up
+// to the next one's start. Sized from a boot: sprites ~1.5 s, sound ~4.5 s, barrages ~10.5 s.
+#define LOAD_SPRITES 2
+#define LOAD_SOUND 12
+#define LOAD_BARRAGES 38
+#define LOAD_TITLE 97
+/** @brief The bar position after `done` of a phase's `total` items, from `from` to `to`. */
+#define LOAD_PERCENT(from, to, done, total) ((from) + ((to) - (from)) * (done) / (total))
 
 

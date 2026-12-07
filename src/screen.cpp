@@ -574,7 +574,7 @@ static void loadSprites()
   {
     char step[64];
     snprintf(step, sizeof(step), "Loading sprite %d/%d", i + 1, SPRITE_NUM);
-    updateLoadingProgress(step, 10 + ((i + 1) * 14) / SPRITE_NUM);
+    updateLoadingProgress(step, LOAD_PERCENT(LOAD_SPRITES, LOAD_SOUND, i + 1, SPRITE_NUM));
 
     SRL::Logger::LogTrace("[SPRITE] Loading sprite %d: %s", i, spriteFile[i]);
 

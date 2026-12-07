@@ -18,6 +18,7 @@
 #    include <ponesound.hpp>
 #endif
 
+#include "noiz2sa.h" // updateLoadingProgress
 #include "sound_factory.h"
 #include "soundmanager.h"
 
@@ -184,6 +185,10 @@ void loadSounds() {
   int loadedNow = 0;
   for (int i = 0; i < CHUNK_NUM; i++) {
     if (chunk[i] >= 0) continue;  // already registered
+    char step[32];
+    snprintf(step, sizeof(step), "Loading sound %d/%d", i + 1, CHUNK_NUM);
+    // The bar's first share of the phase is the driver start above.
+    updateLoadingProgress(step, LOAD_PERCENT(LOAD_SOUND, LOAD_BARRAGES, i + 1, CHUNK_NUM + 1));
     const int16_t id = loadPonesoundChunkFromCd(i);
     if (id >= 0) {
       chunk[i] = id;
