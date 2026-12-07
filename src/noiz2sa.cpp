@@ -23,6 +23,7 @@
 #include "noiz2sa.h"
 #include "screen.h"
 #include "vector.h"
+#include "rand.h"
 #include "ship.h"
 #include "shot.h"
 #include "frag.h"
@@ -151,9 +152,8 @@ static void initFirst()
   stepIdx++;
   updateLoadingProgress(steps[stepIdx], (stepIdx + 1) * 100 / numSteps);
 
-  // Initialize random number generator with current time
-  SRL::Logger::LogInfo("[INIT_TRACE] before SDL_GetTicks seed");
-  uint32_t seed = SDL_GetTicks();
+  // Initialize random number generator with the time and date
+  uint32_t seed = timeSeed();
   SRL::Logger::LogInfo("[INIT_TRACE] before createRandomGenerator seed=%u", seed);
   g_random = createRandomGenerator(seed);
   SRL::Logger::LogInfo("[INIT_TRACE] after createRandomGenerator seed=%u ptr=%p", seed, g_random);
@@ -264,9 +264,16 @@ void initTitle()
   SRL::Logger::LogDebug("[TITLE] Game objects initialized");
 
   setStageBackground(1);
-  SRL::Logger::LogDebug("[CDDA] TITLE: forcing menu BGM playMusic(0)");
+  // Any of the game's tracks at random, not the one the title played last. Not g_random,
+  // so the pick leaves the game's random sequence alone.
+  static int lastTitleMusic = -1;
+  int titleMusic = (int)(timeSeed() % (EXTRA_MUSIC_FIRST + EXTRA_MUSIC_NUM));
+  if (titleMusic == lastTitleMusic)
+    titleMusic = (titleMusic + 1) % (EXTRA_MUSIC_FIRST + EXTRA_MUSIC_NUM);
+  lastTitleMusic = titleMusic;
+  SRL::Logger::LogDebug("[CDDA] TITLE: playMusic(%d)", titleMusic);
   preloadChunksNow();
-  playMusic(0);
+  playMusic(titleMusic);
   initTitleStage(stg);
   showScore();
   clearRPanel();
@@ -313,10 +320,9 @@ void initGame(int stg)
     int music = stg % 5 + 1;
     if (stg >= 5)
     {
-      // Stages 6-10: one of the free tracks at random, not the one played last. The clock,
-      // not g_random, so the pick does not change the game's random sequence.
+      // Stages 6-10: one of the free tracks at random, not the one played last.
       static int lastExtra = -1;
-      int pick = (int)(SDL_GetTicks() % EXTRA_MUSIC_NUM);
+      int pick = (int)(timeSeed() % EXTRA_MUSIC_NUM);
       if (pick == lastExtra)
         pick = (pick + 1) % EXTRA_MUSIC_NUM;
       lastExtra = pick;

@@ -1362,10 +1362,16 @@ int drawNumCenter(int n, int x, int y, int s, int c1, int c2)
   return y;
 }
 
-/** @brief Switches between the PSP and the original colours (palette and background). */
+/** @brief Switches to the next colour theme (palette and background). */
 void toggleColorTheme()
 {
-  colorTheme = (colorTheme + 1) % COLOR_THEME_COUNT;
+  setColorTheme((colorTheme + 1) % COLOR_THEME_COUNT);
+}
+
+/** @brief Switches to colour theme theme (palette and background). */
+void setColorTheme(int theme)
+{
+  colorTheme = theme;
   initColorTable();
   // GetData() is the CRAM bank itself. Entry 0 is left alone: loadSprites() sets it.
   if (Palette::palette != nullptr)

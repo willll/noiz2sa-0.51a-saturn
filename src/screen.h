@@ -183,6 +183,7 @@ void drawSprite(const uint8_t n, const int16_t x, const int16_t y);
 /** @brief Returns the current pad state bitmask. */
 /** @brief Switches between the PSP and the original colours (palette and background). */
 void toggleColorTheme();
+void setColorTheme(int theme);
 extern int screenOrientation; ///< SCREEN_NORMAL, TATE_CW or TATE_CCW
 /** @brief Switches the screen orientation (playfield, panels and background). */
 void setScreenOrientation(int orientation);

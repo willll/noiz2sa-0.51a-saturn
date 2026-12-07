@@ -13,12 +13,12 @@
 
 SRL::Types::HighColor color[256] = {SRL::Types::HighColor(0, 0, 0)};
 Uint8 colorDfs[256];
-int colorTheme = COLOR_THEME_ORIGINAL; // boot colours; Z or the options switch to PSP
+int colorTheme = COLOR_THEME_ORIGINAL; // boot colours; Z or the options cycle the themes
 
 void initColorTable()
 {
   static constexpr uint8_t kColors[][COLOR_THEME_COUNT][3] = {
-#define X(name, r, g, b, r0, g0, b0) {{r, g, b}, {r0, g0, b0}},
+#define X(name, r, g, b, r0, g0, b0, r1, g1, b1) {{r, g, b}, {r0, g0, b0}, {r1, g1, b1}},
       NOIZ2SA_COLORS(X)
 #undef X
   };

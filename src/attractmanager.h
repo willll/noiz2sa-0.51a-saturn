@@ -19,10 +19,11 @@ typedef struct {
   int stageScore[STAGE_NUM+ENDLESS_STAGE_NUM];
   int sceneScore[STAGE_NUM][SCENE_NUM];
   int stage;
-  // Options, saved with the scores: colorTheme and screenOrientation values,
-  // or -1 when the save predates them.
+  // Options, saved with the scores: their values, or -1 when the save predates them.
   int colorTheme;
   int screenOrientation;
+  int musicVolume;
+  int sfxVolume;
 } HiScore;
 
 extern int score, left, stage;

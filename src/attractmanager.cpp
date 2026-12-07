@@ -59,6 +59,8 @@ static void initHiScore()
   hiScore.stage = 0;
   hiScore.colorTheme = colorTheme;
   hiScore.screenOrientation = screenOrientation;
+  hiScore.musicVolume = musicVolume;
+  hiScore.sfxVolume = sfxVolume;
 }
 
 // Load preference: the defaults, replaced by the backup-memory save if there is one.
@@ -70,12 +72,15 @@ void loadPreference()
   loadHiScorePersistence(&hiScore); // a failed load leaves the defaults untouched
 #endif
   // Saved options; a save without them (-1) or a damaged value keeps the defaults.
-  static_assert(COLOR_THEME_COUNT == 2, "toggleColorTheme() only reaches the other theme");
   if (hiScore.colorTheme >= 0 && hiScore.colorTheme < COLOR_THEME_COUNT && hiScore.colorTheme != colorTheme)
-    toggleColorTheme();
+    setColorTheme(hiScore.colorTheme);
   if (hiScore.screenOrientation >= 0 && hiScore.screenOrientation < SCREEN_ORIENTATION_COUNT &&
       hiScore.screenOrientation != screenOrientation)
     setScreenOrientation(hiScore.screenOrientation);
+  if (hiScore.musicVolume >= 0 && hiScore.musicVolume <= MAX_VOLUME)
+    setMusicVolume(hiScore.musicVolume);
+  if (hiScore.sfxVolume >= 0 && hiScore.sfxVolume <= MAX_VOLUME)
+    sfxVolume = hiScore.sfxVolume;
   SRL::Logger::LogInfo("[HISCORE] options: saved colorTheme=%d screenOrientation=%d, using %d %d",
                        hiScore.colorTheme, hiScore.screenOrientation, colorTheme, screenOrientation);
 }
@@ -85,6 +90,8 @@ void savePreference()
 {
   hiScore.colorTheme = colorTheme;
   hiScore.screenOrientation = screenOrientation;
+  hiScore.musicVolume = musicVolume;
+  hiScore.sfxVolume = sfxVolume;
 #if HW_DEBUG
   return;
 #else
@@ -324,6 +331,8 @@ enum OptionRow
 {
   OPTION_COLORS,
   OPTION_SCREEN,
+  OPTION_MUSIC,
+  OPTION_SFX,
   OPTION_CREDITS,
   OPTION_BACK,
   OPTION_ROW_COUNT
@@ -391,10 +400,16 @@ static void changeOption(int dir)
   switch (optSel)
   {
   case OPTION_COLORS:
-    toggleColorTheme(); // two themes: either way is the other one
+    setColorTheme((colorTheme + dir + COLOR_THEME_COUNT) % COLOR_THEME_COUNT);
     break;
   case OPTION_SCREEN:
     setScreenOrientation((screenOrientation + dir + SCREEN_ORIENTATION_COUNT) % SCREEN_ORIENTATION_COUNT);
+    break;
+  case OPTION_MUSIC: // stops at 0 and MAX_VOLUME rather than wrapping from silent to loud
+    setMusicVolume(musicVolume + dir);
+    break;
+  case OPTION_SFX:
+    changeSfxVolume(dir);
     break;
   }
 }
@@ -424,7 +439,8 @@ static void moveOptionsMenu(int p, int btn)
     else if (optSel == OPTION_BACK)
     {
       inOptions = false;
-      if (colorTheme != hiScore.colorTheme || screenOrientation != hiScore.screenOrientation)
+      if (colorTheme != hiScore.colorTheme || screenOrientation != hiScore.screenOrientation ||
+          musicVolume != hiScore.musicVolume || sfxVolume != hiScore.sfxVolume)
         savePreference(); // only when an option changed: saving takes a moment
     }
     else
@@ -528,20 +544,35 @@ static void drawMenuString(const char *str, int y, int c1, int c2)
   drawStringBuf(str, x, y, MENU_LETTER_SIZE, 2, c1, c2, buf, 0, true);
 }
 
-/** @brief Draws the options screen: each option's name, its value on the line below, the selected row highlighted. */
+/**
+ * @brief Draws the options screen, the selected row highlighted. COLORS and SCREEN show their
+ * value on the line below, the volumes theirs at the end of the row.
+ */
 static void drawOptionsMenu()
 {
-  static const char *const themeNames[COLOR_THEME_COUNT] = {"PSP", "ORIGINAL"};
+  static const char *const themeNames[COLOR_THEME_COUNT] = {"PSP", "ORIGINAL", "COLORBLIND"};
   static const char *const screenNames[SCREEN_ORIENTATION_COUNT] = {"NORMAL", "TATE CW", "TATE CCW"};
-  const char *const names[OPTION_ROW_COUNT] = {"COLORS", "SCREEN", "CREDITS", "BACK"};
-  const char *const values[OPTION_ROW_COUNT] = {themeNames[colorTheme], screenNames[screenOrientation], "", ""};
+  const char *const names[OPTION_ROW_COUNT] = {"COLORS", "SCREEN", "MUSIC", "SFX", "CREDITS", "BACK"};
+  const char *const values[OPTION_ROW_COUNT] = {themeNames[colorTheme], screenNames[screenOrientation], "", "", "", ""};
+  char volumes[2][2] = {{(char)('0' + musicVolume), 0}, {(char)('0' + sfxVolume), 0}};
+  int y = 90 / SCREEN_DIVISOR;
   for (int i = 0; i < OPTION_ROW_COUNT; i++)
   {
-    const int y = (130 + i * 90) / SCREEN_DIVISOR;
     const int c1 = i == optSel ? SELECTED_COLOR1 : MENU_COLOR1;
     const int c2 = i == optSel ? SELECTED_COLOR2 : MENU_COLOR2;
     drawStringBuf(names[i], 20 / SCREEN_DIVISOR, y, MENU_LETTER_SIZE, 2, c1, c2, buf, 0, true);
-    drawStringBuf(values[i], 60 / SCREEN_DIVISOR, y + 44 / SCREEN_DIVISOR, MENU_LETTER_SIZE, 2, c1, c2, buf, 0, true);
+    if (i == OPTION_MUSIC || i == OPTION_SFX)
+      drawStringBuf(volumes[i - OPTION_MUSIC], 240 / SCREEN_DIVISOR, y, MENU_LETTER_SIZE, 2, c1, c2, buf, 0, true);
+    if (values[i][0] == '\0')
+    {
+      y += 54 / SCREEN_DIVISOR;
+      continue;
+    }
+    // Indented, unless that would push a long value (COLORBLIND) off the right edge.
+    const int centred = (LAYER_WIDTH - ((int)strlen(values[i]) - 1) * letterAdvance(MENU_LETTER_SIZE, true)) / 2;
+    const int vx = centred < 60 / SCREEN_DIVISOR ? centred : 60 / SCREEN_DIVISOR;
+    drawStringBuf(values[i], vx, y + 44 / SCREEN_DIVISOR, MENU_LETTER_SIZE, 2, c1, c2, buf, 0, true);
+    y += 100 / SCREEN_DIVISOR;
   }
 }
 
@@ -643,8 +674,10 @@ static void drawCredits()
 {
   const int top = CREDITS_TOP + 2;
   const int bottom = LAYER_HEIGHT - 2;
+  // Dark text on the light background (original theme), light text on the dark ones.
+  const int ink = kBgColors[colorTheme].base[0] < 128 ? MENU_COLOR1 : MENU_COLOR2;
   drawBox(LAYER_WIDTH / 2, (CREDITS_TOP + LAYER_HEIGHT) / 2, LAYER_WIDTH, LAYER_HEIGHT - CREDITS_TOP,
-          0, MENU_COLOR2, buf); // index 0 is transparent: the background shows through
+          0, ink, buf); // index 0 is transparent: the background shows through
   const int height = bottom - top + kCreditsLines * CREDITS_LINE_HEIGHT;
   const int first = bottom - (creditsScroll / 2) % height; // the first line starts below the panel
   for (int i = 0; i < kCreditsLines; i++)
@@ -657,7 +690,7 @@ static void drawCredits()
     if (heading)
       str++;
     const int x = (LAYER_WIDTH - (int)strlen(str) * CREDITS_GLYPH) / 2;
-    drawCreditsString(str, x, y, top, bottom, heading ? SELECTED_COLOR2 : MENU_COLOR2);
+    drawCreditsString(str, x, y, top, bottom, heading ? SELECTED_COLOR2 : ink);
   }
 }
 
