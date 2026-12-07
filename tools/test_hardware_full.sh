@@ -41,7 +41,7 @@ Environment:
     TIMEOUT                    Init timeout for full test (default 180)
     GAMEPLAY_MONITOR_SECONDS   Gameplay monitor window (default 90)
     HEARTBEAT_MAX_SILENCE_SECONDS  Max allowed heartbeat silence after init (default 20)
-    REQUIRE_HEARTBEAT          Require heartbeat after init (0=warn-only, 1=fail)
+    REQUIRE_HEARTBEAT          Fail on a missing or stale heartbeat (default 1; 0=warn only)
     POWER_ON_SETTLE_SECONDS    Settle delay after power on (default 10)
     CONSOLE_ATTACH_RETRIES     Number of Phase-4 console attach attempts (default 3)
     CONSOLE_ATTACH_RETRY_DELAY Seconds between Phase-4 retries (default 3)
@@ -55,11 +55,10 @@ EOF
 TIMEOUT="${TIMEOUT:-180}"               # Maximum time to wait for game initialization (seconds)
 GAMEPLAY_MONITOR_SECONDS="${GAMEPLAY_MONITOR_SECONDS:-90}"  # Seconds to monitor gameplay after init for alloc violations
 HEARTBEAT_MAX_SILENCE_SECONDS="${HEARTBEAT_MAX_SILENCE_SECONDS:-20}"
-REQUIRE_HEARTBEAT="${REQUIRE_HEARTBEAT:-0}"
+REQUIRE_HEARTBEAT="${REQUIRE_HEARTBEAT:-1}"  # a frozen game stops the heartbeat
 BINARY_PATH="./cd/data/0.bin"
-GAME_READY_MARKER="Reached stage"  # Marker indicating game is fully initialized
-# Regex used to detect readiness in HW_DEBUG logs. Can be overridden by env.
-GAME_READY_REGEX="${GAME_READY_REGEX:-Reached stage|Game Ready|Initialization Complete|Entering main loop|Main game loop starting|IN_GAME \(stage .*\) ready|\[HW_DEBUG\] Entering initGame\(\)|\[HW_DEBUG\] initGame\(\) returned}"
+# Lines the game prints once the stage is set up. Can be overridden by env.
+GAME_READY_REGEX="${GAME_READY_REGEX:-IN_GAME \(stage .*\) ready|\[HW_DEBUG\] initGame\(\) returned|Main game loop starting}"
 POWER_ON_SETTLE_SECONDS="${POWER_ON_SETTLE_SECONDS:-10}"
 MAX_UPLOAD_BYTES="${MAX_UPLOAD_BYTES:-4194304}"
 SATURN_PSU_IP_FALLBACK="${SATURN_PSU_IP_FALLBACK:-192.168.1.106}"
@@ -217,14 +216,9 @@ extract_heartbeat_ms() {
 
 run_stall_diagnostic_probe() {
     local last_heartbeat_line="$1"
-    local last_liveness_line="$2"
-    local last_tick
-    local last_liveness_tick
     local reference_tick
     local last_ms
     local probe_last_heartbeat
-    local probe_last_liveness
-    local probe_source
     local probe_tick
     local probe_ms
     local probe_output
@@ -240,14 +234,8 @@ run_stall_diagnostic_probe() {
     trace "Running stall diagnostic probe (${REATTACH_PROBE_SECONDS}s)"
     trace "Probe log: ${PROBE_LOG_FILE}"
 
-    last_tick="$(extract_heartbeat_tick "$last_heartbeat_line")"
+    reference_tick="$(extract_heartbeat_tick "$last_heartbeat_line")"
     last_ms="$(extract_heartbeat_ms "$last_heartbeat_line")"
-    last_liveness_tick="$(extract_heartbeat_tick "$last_liveness_line")"
-
-    reference_tick="$last_tick"
-    if [ -n "$last_liveness_tick" ] && { [ -z "$reference_tick" ] || [ "$last_liveness_tick" -gt "$reference_tick" ]; }; then
-        reference_tick="$last_liveness_tick"
-    fi
 
     probe_output="$(timeout -s TERM -k 3 "${REATTACH_PROBE_SECONDS}" ftx -c 2>&1 || true)"
     printf '%s\n' "$probe_output" > "$PROBE_LOG_FILE"
@@ -259,29 +247,20 @@ run_stall_diagnostic_probe() {
     fi
 
     probe_last_heartbeat="$(echo "$probe_output" | grep "\[HEARTBEAT\]" | tail -n 1)"
-    probe_last_liveness="$(echo "$probe_output" | grep "\[LIVENESS\]" | tail -n 1)"
-    if [ -z "$probe_last_heartbeat" ] && [ -z "$probe_last_liveness" ]; then
+    if [ -z "$probe_last_heartbeat" ]; then
         DIAG_CLASS="STALL_OR_SILENT"
-        DIAG_DETAILS="Probe saw no heartbeat or liveness lines"
+        DIAG_DETAILS="Probe saw no heartbeat lines"
         return
     fi
-
-    if [ -n "$probe_last_heartbeat" ]; then
-        probe_source="HEARTBEAT"
-        probe_tick="$(extract_heartbeat_tick "$probe_last_heartbeat")"
-        probe_ms="$(extract_heartbeat_ms "$probe_last_heartbeat")"
-    else
-        probe_source="LIVENESS"
-        probe_tick="$(extract_heartbeat_tick "$probe_last_liveness")"
-        probe_ms="$(extract_heartbeat_ms "$probe_last_liveness")"
-    fi
+    probe_tick="$(extract_heartbeat_tick "$probe_last_heartbeat")"
+    probe_ms="$(extract_heartbeat_ms "$probe_last_heartbeat")"
 
     if [ -n "$probe_tick" ] && [ -n "$reference_tick" ] && [ "$probe_tick" -gt "$reference_tick" ]; then
         DIAG_CLASS="CONSOLE_PATH_STALL"
-        DIAG_DETAILS="Probe recovered progression via ${probe_source} (tick ${reference_tick}->${probe_tick}, ms ${last_ms}->${probe_ms})"
+        DIAG_DETAILS="Probe recovered progression via HEARTBEAT (tick ${reference_tick}->${probe_tick}, ms ${last_ms}->${probe_ms})"
     elif [ -z "$reference_tick" ] && [ -n "$probe_tick" ]; then
         DIAG_CLASS="CONSOLE_PATH_STALL"
-        DIAG_DETAILS="Probe observed ${probe_source} when no baseline marker was available"
+        DIAG_DETAILS="Probe observed HEARTBEAT when no baseline marker was available"
     else
         DIAG_CLASS="STALL_OR_SILENT"
         DIAG_DETAILS="Markers did not advance during probe (last tick=${reference_tick:-none}, probe tick=${probe_tick:-none})"
@@ -453,9 +432,7 @@ heartbeat_seen=0
 heartbeat_last_time=0
 heartbeat_last_line=""
 heartbeat_failed=0
-liveness_seen=0
-liveness_last_time=0
-liveness_last_line=""
+heartbeat_warned=0
 monitor_line_count=0
 last_console_line=""
 stop_reason="unknown"
@@ -480,9 +457,7 @@ while [ "$phase4_attempt" -lt "$CONSOLE_ATTACH_RETRIES" ]; do
     heartbeat_last_time=0
     heartbeat_last_line=""
     heartbeat_failed=0
-    liveness_seen=0
-    liveness_last_time=0
-    liveness_last_line=""
+    heartbeat_warned=0
     monitor_line_count=0
     last_console_line=""
     stop_reason="unknown"
@@ -520,14 +495,6 @@ while [ "$phase4_attempt" -lt "$CONSOLE_ATTACH_RETRIES" ]; do
                 heartbeat_last_time=$NOW
                 heartbeat_last_line="$line"
             fi
-            if [ $init_complete -eq 0 ] && echo "$line" | grep -q "\[LIVENESS\]"; then
-                echo "[MONITOR] ✓ Liveness observed — treating initialization as complete"
-                init_complete=1
-                init_time=$NOW
-                liveness_seen=1
-                liveness_last_time=$NOW
-                liveness_last_line="$line"
-            fi
             if [ $(( NOW - TIMER_START )) -ge $TIMEOUT ]; then
                 if [ "$stop_reason" = "unknown" ]; then
                     stop_reason="init_timeout"
@@ -540,11 +507,6 @@ while [ "$phase4_attempt" -lt "$CONSOLE_ATTACH_RETRIES" ]; do
                 heartbeat_seen=1
                 heartbeat_last_time=$NOW
                 heartbeat_last_line="$line"
-            fi
-            if echo "$line" | grep -q "\[LIVENESS\]"; then
-                liveness_seen=1
-                liveness_last_time=$NOW
-                liveness_last_line="$line"
             fi
 
             if echo "$line" | grep -q "\[ALLOC_STRESS\] baseline captured"; then
@@ -611,6 +573,7 @@ while [ "$phase4_attempt" -lt "$CONSOLE_ATTACH_RETRIES" ]; do
                     heartbeat_failed=1
                 else
                     echo "[HEARTBEAT] ! No heartbeat lines observed after initialization (warn-only; REQUIRE_HEARTBEAT=0)"
+                    heartbeat_warned=1
                 fi
             elif [ $(( NOW_END - heartbeat_last_time )) -gt $HEARTBEAT_MAX_SILENCE_SECONDS ]; then
                 if [ "$REQUIRE_HEARTBEAT" -eq 1 ]; then
@@ -618,6 +581,7 @@ while [ "$phase4_attempt" -lt "$CONSOLE_ATTACH_RETRIES" ]; do
                     heartbeat_failed=1
                 else
                     echo "[HEARTBEAT] ! Heartbeat gap too large at end of monitor ($(( NOW_END - heartbeat_last_time ))s) (warn-only; REQUIRE_HEARTBEAT=0)"
+                    heartbeat_warned=1
                 fi
             fi
         fi
@@ -675,7 +639,9 @@ else
     printf '%b' "$alloc_violation_lines"
 fi
 
-if [ $heartbeat_failed -eq 0 ]; then
+if [ $heartbeat_warned -eq 1 ]; then
+    echo "Heartbeat: WARN — heartbeat missing/stale (not a failure: REQUIRE_HEARTBEAT=0)"
+elif [ $heartbeat_failed -eq 0 ]; then
     echo "Heartbeat: PASS — heartbeat active (max silence ${HEARTBEAT_MAX_SILENCE_SECONDS}s)"
 else
     echo "Heartbeat: FAIL — heartbeat missing/stale"
@@ -684,20 +650,8 @@ else
     fi
 fi
 
-if [ $liveness_seen -eq 1 ]; then
-    echo "Liveness: PASS — liveness marker observed"
-else
-    echo "Liveness: WARN — no liveness marker observed"
-fi
-
 if [ $heartbeat_failed -eq 1 ] && [ -n "$heartbeat_last_line" ]; then
-    NOW_SUMMARY=$(date +%s)
-    if [ $liveness_seen -eq 1 ] && [ $(( NOW_SUMMARY - liveness_last_time )) -le $HEARTBEAT_MAX_SILENCE_SECONDS ]; then
-        DIAG_CLASS="HEARTBEAT_PATH_STALL"
-        DIAG_DETAILS="Liveness continued while heartbeat went stale"
-    else
-        run_stall_diagnostic_probe "$heartbeat_last_line" "$liveness_last_line"
-    fi
+    run_stall_diagnostic_probe "$heartbeat_last_line"
     echo "Diag:     ${DIAG_CLASS}"
     echo "          ${DIAG_DETAILS}"
     if [ -n "$PROBE_LOG_FILE" ]; then

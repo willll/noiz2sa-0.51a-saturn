@@ -57,7 +57,7 @@ using namespace SRL::Input;
 #define pitch LAYER_WIDTH
 #define lyrSize (LAYER_WIDTH * LAYER_HEIGHT)
 
-extern Canvas::Pixel *l1buf, *l2buf;
+extern Canvas::Pixel *l1buf;
 extern Canvas::Pixel *buf;
 extern Canvas::Pixel *lpbuf, *rpbuf;
 extern int buttonReversed;
@@ -68,7 +68,6 @@ struct ScreenVdpPerfStats
 {
 	uint32_t panelUploadUs;
 	uint32_t panelUploadBytes;
-	uint32_t playfieldUploadUs;
 	uint32_t playfieldUploadBytes;
 	uint32_t flipPresentUs;
 	uint32_t hwLineUs;
@@ -149,8 +148,6 @@ inline void storePixels2(uint8_t *p, uint8_t a, uint8_t b)
   p[0] = a; p[1] = b;
 }
 #endif
-/** @brief Marks a rectangular playfield region as dirty. */
-void markPlayfieldDirtyRect(int x, int y, int width, int height);
 /** @brief Presents the current frame to the display. */
 void flipScreen();
 /** @brief Outside the frame loop (loading screen): starts copying buf to the playfield
@@ -158,14 +155,10 @@ void flipScreen();
 bool startBufCopy();
 /** @brief Waits until the copy has read all of buf. */
 void waitBufCopy();
-/** @brief Clears the main screen buffer. */
-void clearScreen();
 /** @brief Clears the left panel buffer. */
 void clearLPanel();
 /** @brief Clears the right panel buffer. */
 void clearRPanel();
-/** @brief Draws the screen smoke transition effect. */
-void smokeScreen();
 /** @brief Copies the current VDP performance stats into the output structure. */
 void consumeScreenVdpPerfStats(ScreenVdpPerfStats *outStats);
 /** @brief Draws a line into the given pixel buffer. */

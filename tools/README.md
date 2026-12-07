@@ -41,14 +41,12 @@ Supported scripts:
 
 Use `tools/test_hardware_full.sh` for real Saturn HW_DEBUG validation with PSU power-cycle, upload, and runtime monitoring.
 
-Default campaign policy is stability-first:
-- `REQUIRE_HEARTBEAT=0` (default): missing or stale heartbeat is warn-only
-- init and alloc checks still determine pass/fail verdict
-
-Strict diagnostic policy is still available:
+The test fails when the game stops: a missing heartbeat, or none for
+`HEARTBEAT_MAX_SILENCE_SECONDS` (20 s). `REQUIRE_HEARTBEAT=0` turns that into a warning,
+leaving only the start-up and allocation checks:
 
 ```bash
-REQUIRE_HEARTBEAT=1 TIMEOUT=300 GAMEPLAY_MONITOR_SECONDS=10 ./tools/test_hardware_full.sh saturnpsu.local
+REQUIRE_HEARTBEAT=0 TIMEOUT=300 GAMEPLAY_MONITOR_SECONDS=10 ./tools/test_hardware_full.sh saturnpsu.local
 ```
 
 Recommended stability run:
@@ -171,9 +169,9 @@ See [`../src/bulletml_binary/BINARY_PARSER_README.md`](../src/bulletml_binary/BI
 
 ## Reading Performance
 
-The game reports its speed in `[HEARTBEAT]` lines: once a second in HW_DEBUG builds, four
-times a second in other builds logging at INFO level to the DEV_CART or the emulator
-(`SRL_LOG_OUTPUT`). They hold `fps=`, and `perf(...)` with the average
-microseconds per frame spent on logic, drawing and waiting for the display. Compare runs
+The game reports its speed once a second, in HW_DEBUG builds and in other builds logging
+at INFO level to the DEV_CART or the emulator (`SRL_LOG_OUTPUT`). `[HEARTBEAT]` holds
+`fps=`, and `[PERF] ... avg(...)` the average microseconds per frame spent on logic,
+drawing and waiting for the display over that second. Compare runs
 over `status=1` (in game) lines only. Field by field: `doc/HW_DEBUG_GUIDE.md`, "Speed: the
-Heartbeat Line".
+Heartbeat Lines".

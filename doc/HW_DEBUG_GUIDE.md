@@ -249,8 +249,6 @@ USB device reset successfully
 [InitComms] FTDI device initialized successfully.
 [DoConsole] Entering debug console mode...
 INFO : [SCREEN] buf=0x606b05c HWRAM-32bit  HWRAM free after: 255620
-INFO : [INIT_TRACE] initSDL: palette done
-INFO : [INIT_TRACE] initSDL: panels/smoke done
 INFO : [HW_DEBUG] Skipping CD-backed sprite loading
 INFO : [MAIN] Sound disabled
 INFO : [INIT] First initialization starting
@@ -266,7 +264,7 @@ INFO : [STATE] IN_GAME (stage 10) ready - Starting gameplay
 INFO : [ALLOC_STRESS] baseline captured bulletml_heap_allocs=1073
 [MONITOR] ✓ Game initialization complete — starting alloc-stress window (90s)
 INFO : [MAIN] Main game loop starting
-INFO : [HEARTBEAT] ms=... tick=... status=1 fps=... (one a second)
+INFO : [HEARTBEAT] ms=... tick=... status=1 fps=... (then the other heartbeat lines, once a second)
 [MONITOR] Alloc-stress window complete
 
 ========================================
@@ -282,15 +280,13 @@ Alloc:    PASS — 0 runtime allocation violations in 90s gameplay window
 ## DEV_CART Console Output Interpretation
 
 The messages below are the game's own (`src/`), as a HW_DEBUG build prints them at INFO
-level. Many `[MAIN_TRACE]`, `[INIT_TRACE]` and `[INIT-BARRAGE]` lines between them only
-trace progress.
+level, among other progress lines.
 
 ### Initialization Sequence
 
 | Log Message | What It Means |
 |---|---|
 | `[SCREEN] buf=0x... HWRAM-32bit` | Playfield buffer allocated in HWRAM |
-| `[INIT_TRACE] initSDL: palette done`, `... panels/smoke done` | Screen layers set up |
 | `[HW_DEBUG] Skipping CD-backed sprite loading` | Expected in HW_DEBUG |
 | `[INIT] First initialization starting` | Preferences, random seed and patterns load next |
 | `[BARRAGE] Type 0: Loaded 18 patterns` (then types 1 and 2: 23 and 32) | All embedded patterns parsed |
@@ -305,27 +301,43 @@ trace progress.
 
 | Log Message | What It Means |
 |---|---|
-| `[ALLOC_STRESS] RUNTIME ALLOC DURING GAMEPLAY: +N BulletML heap allocs ...` | A BulletML pool ran empty during play. `test_hardware_full.sh` counts these as violations |
+| `[ALLOC_STRESS] RUNTIME ALLOC DURING GAMEPLAY: +N (obj ... arr ... robj ... rarr ...) status=... tick=...` | A BulletML pool ran empty during play. `test_hardware_full.sh` counts these as violations |
 | `[HW_DEBUG] Failed to parse embedded BulletML file: ...` (fatal) | A pattern is corrupt; the build stops. Reconvert the `.blb` files |
 | `[BARRAGE] Failed to parse BulletML file: ...` (fatal, CD builds) | That pattern is skipped |
 | `[SCREEN] Failed to allocate frame buffers`, `[FOE] Failed to allocate foe[N] pool`, `[BACKGROUND] Failed to allocate VDP2 background layer` (fatal) | Out of memory at start-up |
-| `[BML-PREALLOC] FAILED`, `[TASK_POOL] pool FAILED`, `[FOECMD_POOL] Preallocation ... failed` (warnings) | A start-up pool is short; expect `ALLOC_STRESS` violations in play |
+| `[BML-PREALLOC] FAILED`, `[BML-POOL] task-buffer pool init FAILED`, `[FOECMD_POOL] Preallocation ... failed` (warnings) | A start-up pool is short; expect `ALLOC_STRESS` violations in play |
 | No output at all after the upload | The game froze, or the cartridge link dropped (`usb bulk read failed`): power-cycle and retry |
 
-### Speed: the Heartbeat Line
+### Speed: the Heartbeat Lines
 
-Once a second the game prints a `[HEARTBEAT]` line:
+Once a second the game prints the heartbeat, then a `[PERF]` report of that second's
+frames (SRL cuts a log line at 120 characters, so they are short lines):
 
 ```
-INFO : [HEARTBEAT] ms=... tick=... status=1 fps=28.26 ... perf(total=... move=... draw=... sync=...) worst(total=... ...) entities(avg=... peak=...) bullets(avg=... peak=... live=...)
+INFO : [HEARTBEAT] ms=... tick=... status=1 fps=28.26 loops=...
+INFO : [PERF] fps=28.26 target=60 avg(total=... move=... rend=... sync=... draw=... flip=...)
+INFO : [PERF] budget=16666us use=...% over=...% over2x=...%
+INFO : [PERF] worst(total=... move=... draw=... sync=...) rendered=.../...
+INFO : [PERF] move_hotspot=moveFoes avg_us=... (window_frames=... sim_frames=...)
+INFO : [PERF_DRAW] hotspot=drawBullets avg_us=... wait=... bg=... bon=... foes=... frags=... wake=...
+INFO : [PERF_DRAW] trail=... shots=... ship=... bullets=... score=... title=... tmenu=...
+INFO : [PERF_FOE] foes=avg/peak bullets=avg/peak nb=avg/peak boss=... capped=... budget=... drawn=... culled=...
+...
 ```
 
 - `status`: 0 title, 1 in game, 2 game over, 3 stage clear, 4 pause. Compare speeds only
   over `status=1` lines.
 - `fps`: frames drawn per second.
-- `perf(...)`: average time per frame, in microseconds, split into game logic (`move`),
-  drawing (`draw`) and waiting for the display (`sync`); `worst(...)` is the slowest frame.
-- `bml=a/b`: BulletML allocation failures (latched flag / count); anything but `0/0` is a problem.
+- `avg(...)`: average time per frame over the last second, in microseconds, split into
+  game logic (`move`), drawing (`rend` = `draw` + `flip`) and waiting for the display
+  (`sync`); `worst(...)` is the slowest frame of that second.
+- `[PERF_FOE]`: enemies, bullets and other enemies (`nb`) as average/peak; `capped`
+  counts spawns refused by the caps since boot.
+- BulletML allocation failures print `[BML-ALLOC] failed`; any is a problem.
+- `move_hotspot`, `[PERF_DRAW] hotspot`: the slowest logic and drawing step; the other
+  `[PERF_DRAW]` fields time each drawing step (`wait` is the wait for the slave CPU's
+  playfield preparation).
+- `tools/perf_campaign.sh` collects the `[PERF] fps=` values over several runs.
 
 Remember that HW_DEBUG builds are slower than release builds (see Performance Notes).
 
@@ -343,13 +355,14 @@ The hardware test script runs a **90-second gameplay window** by default (`GAMEP
 ✅ **PASS** when:
 - Game reaches `IN_GAME` state without crashes
 - No allocation violations logged in the gameplay window
-- `[HEARTBEAT]` lines keep coming (only a warning unless `REQUIRE_HEARTBEAT=1`)
+- `[HEARTBEAT]` lines keep coming, at most 20 s apart (`REQUIRE_HEARTBEAT=0` makes this a warning)
 
 ❌ **FAIL** when:
-- Hang/stall during initialization (no output for >10s)
 - `[ALLOC_STRESS] RUNTIME ALLOC DURING GAMEPLAY` appears in console
-- Crash (console stops outputting mid-gameplay)
-- Gameplay loop stops before the window ends
+- The heartbeat stops (crash or freeze during play)
+
+⚠️ **INCONCLUSIVE** (exit 2) when the game does not reach `IN_GAME` within `TIMEOUT`
+(180 s), or the console link drops before a quarter of the window was watched.
 
 ### Manual Stress Test (Without Script)
 
@@ -512,10 +525,11 @@ HW_DEBUG builds log to DEV_CART by default. To see logs:
 
 ## Performance Notes
 
-HW_DEBUG builds are **slower** than release builds. They log at INFO level, draw the FPS
-and memory overlays, and fire continuously; on hardware the debug build has shown about
-25 fps where the release build runs 39-54 fps. Use them to check that the game works, and
-an `HW_DEBUG=OFF` build to measure speed.
+HW_DEBUG builds play the release game's rules (same enemy and bullet caps) but do extra
+work: they log at INFO level, draw the FPS and memory overlays, and fire continuously. On
+hardware the debug build averaged about 55 fps in endless stage 10, slowest second 34 fps,
+up to 151 enemies and bullets at once (2026-12-07). Use them to check that the game works, and an `HW_DEBUG=OFF` build to
+measure speed.
 
 ## Configuration Comparison
 

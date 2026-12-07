@@ -143,13 +143,6 @@ public:
           parameter_count_(0),
           parameter_capacity_(0) {
         if (parameter_count > 0 && parameters) {
-            static uint32_t sParameterCopyLogs = 0;
-            if (sParameterCopyLogs < 12 || (sParameterCopyLogs % 64) == 0) {
-                SRL::Logger::LogInfo("[BML-STATE] param copy count=%u node_count=%u",
-                                     static_cast<unsigned>(parameter_count),
-                                     static_cast<unsigned>(node_count));
-            }
-            ++sParameterCopyLogs;
             parameters_ = bulletml_state_pool::createPooledArray<Fxp>(parameter_count, parameter_capacity_);
             if (parameters_) {
                 for (uint16_t i = 0; i < parameter_count; ++i) {

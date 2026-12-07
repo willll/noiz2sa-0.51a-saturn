@@ -28,17 +28,6 @@
 #define COMMAND_SCREEN_SPD_RATE (800 / 2)
 #define COMMAND_SCREEN_VEL_RATE (800 / 2)
 
-/** @brief Converts fixed-point values to legacy signed integers with rounding. */
-static int fxpToLegacyInt(Fxp value)
-{
-  int result = value.As<int>();
-  if (value.RawValue() < 0 && (value.RawValue() & 0xFFFF) != 0)
-  {
-    result += 1;
-  }
-  return result;
-}
-
 /** @brief Converts a fixed-point direction into the legacy signed direction index space. */
 static int fxpDirectionToLegacySigned(Fxp direction)
 {
@@ -65,7 +54,7 @@ namespace
 {
 // Fixed pool: one HWRAM block of FoeCommand slots plus a separate stack of free
 // slot indices. The bookkeeping lives outside the objects, so a late write into
-// a recycled FoeCommand can no longer break the pool itself.
+// a recycled FoeCommand cannot break the pool itself.
 static constexpr std::size_t kFoeCommandPoolMaxCapacity = 512;
 static FoeCommand* sFoeCommandPool = nullptr;
 static uint16_t sFoeCommandPoolSize = 0;
@@ -167,11 +156,6 @@ void destroyFoeCommand(FoeCommand*& cmd)
   sFoeCommandSlotInUse[slot] = false;
   sFoeCommandFreeSlots[sFoeCommandFreeTop++] = static_cast<uint16_t>(slot);
   cmd = nullptr;
-}
-
-std::size_t getFoeCommandCachedCount()
-{
-  return sFoeCommandFreeTop;
 }
 
 /** @brief Allocates the fixed FoeCommand pool once at startup.

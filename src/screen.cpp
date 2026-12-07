@@ -31,7 +31,6 @@
 #include "canvas_palette.h"
 #include "background.h"
 
-
 using namespace SRL::Math::Types;
 
 int brightness = DEFAULT_BRIGHTNESS;
@@ -42,9 +41,8 @@ static SRL_Surface layerSurface;
 static SRL_Surface lpanelSurface;
 static SRL_Surface rpanelSurface;
 
-// l1buf: the smoke trail layer (HWRAM, else LWRAM); l2buf: unused, LWRAM.
+// l1buf: the smoke trail layer (HWRAM, else LWRAM); allocated only with NOIZ2SA_ENABLE_SMOKE.
 Canvas::Pixel *l1buf = nullptr;
-Canvas::Pixel *l2buf = nullptr;
 // buf is the playfield sprite layer, written every frame by CPU (memset + draw calls).
 // Declared as a static BSS array so it lives in HWRAM (0x06xxxxxx, 32-bit bus) BEFORE
 // __heap_start, completely outside the TLSF pool.  This gives ~2× faster memset than
@@ -228,8 +226,6 @@ static void flushHardwareLineCommands()
 
   pendingLineCommandCount = 0;
 }
-
-
 
 /** @brief Draws a polygon with both windings so it remains visible from either side. */
 static inline void drawHardwarePolygonDoubleSided(SRL::Math::Types::Vector2D points[4],
@@ -555,20 +551,14 @@ Digital *gamepad = nullptr;
 /** @brief Loads title sprites into VDP1 textures and cached software sprites. */
 static void loadSprites()
 {
-  SRL::Logger::LogDebug("[SPRITE] Beginning sprite loading sequence");
 
   int i;
   char name[256];
   SRL::Bitmap::TGA *tga = nullptr;
 
   // Navigate to IMAGES directory on CD first
-  SRL::Logger::LogInfo("[SPRITE_TRACE] ChangeDir root begin");
   SRL::Cd::ChangeDir((char *)nullptr);
-  SRL::Logger::LogInfo("[SPRITE_TRACE] ChangeDir root end");
-  SRL::Logger::LogInfo("[SPRITE_TRACE] ChangeDir IMAGES begin");
   SRL::Cd::ChangeDir("IMAGES");
-  SRL::Logger::LogInfo("[SPRITE_TRACE] ChangeDir IMAGES end");
-  SRL::Logger::LogDebug("[SPRITE] Successfully navigated to IMAGES directory");
 
   for (i = 0; i < SPRITE_NUM; i++)
   {
@@ -576,15 +566,12 @@ static void loadSprites()
     snprintf(step, sizeof(step), "Loading sprite %d/%d", i + 1, SPRITE_NUM);
     updateLoadingProgress(step, LOAD_PERCENT(LOAD_SPRITES, LOAD_SOUND, i + 1, SPRITE_NUM));
 
-    SRL::Logger::LogTrace("[SPRITE] Loading sprite %d: %s", i, spriteFile[i]);
 
     // Load TGA file directly from IMAGES directory (already changed via ChangeDir above)
     strcpy(name, spriteFile[i]);
 
     // Load TGA file using SRL bitmap loader
-    SRL::Logger::LogInfo("[SPRITE_TRACE] TGA load begin sprite=%d file=%s", i, name);
     tga = createBitmapTga(name);
-    SRL::Logger::LogInfo("[SPRITE_TRACE] TGA load end sprite=%d tga=%p", i, (void*)tga);
 
     if (tga == nullptr || tga->GetData() == nullptr)
     {
@@ -604,9 +591,7 @@ static void loadSprites()
     int32_t textureIndex = -1;
 
     // Always convert title TGAs to RGB555 so each image keeps its own palette colors.
-    SRL::Logger::LogInfo("[SPRITE_TRACE] texture upload begin sprite=%d w=%d h=%d", i, info.Width, info.Height);
     textureIndex = loadSpriteTextureRGB555(info, (const uint8_t *)tga->GetData());
-    SRL::Logger::LogInfo("[SPRITE_TRACE] texture upload end sprite=%d idx=%d", i, textureIndex);
 
     if (textureIndex < 0)
     {
@@ -636,17 +621,12 @@ static void loadSprites()
     }
 
     sprite[i] = SRL_Surface(textureIndex, info.Width, info.Height);
-    SRL::Logger::LogTrace("[SPRITE] SDL surface created for sprite %d", i);
 
     destroyBitmapTga(tga);
 
-    SRL::Logger::LogDebug("[SPRITE] Sprite %d loaded successfully", i);
   }
 
   color[0].Red = color[0].Green = color[0].Blue = 31;
-  SDL_SetColors(video, color, 0, 1);
-
-  SRL::Logger::LogDebug("[SPRITE] Sprite loading complete: %d sprites loaded", SPRITE_NUM);
 }
 
 void drawSprite(const uint8_t n, const int16_t x, const int16_t y)
@@ -725,7 +705,7 @@ void initSDL()
   lpanel = &lpanelSurface;
   rpanel = &rpanelSurface;
 
-  // Allocate frame buffers: l1buf/l2buf from LWRAM; buf from static HWRAM BSS array.
+  // Allocate frame buffers; buf is the static HWRAM BSS array.
   // gBufStorage[] lives in BSS before __heap_start so memset cannot corrupt TLSF metadata.
   const size_t lwrFreeBefore = SRL::Memory::LowWorkRam::GetFreeSpace();
   const size_t hwrFreeBefore = SRL::Memory::HighWorkRam::GetFreeSpace();
@@ -736,32 +716,29 @@ void initSDL()
   // The slave reads and writes the whole trail layer every frame (see fadeTrailIntoBuf).
   l1buf = allocateHighWorkRamItems<Canvas::Pixel>(lyrSize);
   if (!l1buf) l1buf = allocateLowWorkRamItems<Canvas::Pixel>(lyrSize);
-#else
-  l1buf = allocateLowWorkRamItems<Canvas::Pixel>(lyrSize); // unused without smoke
+  if (!l1buf)
+  {
+    SRL::Logger::LogFatal("[SCREEN] Failed to allocate the trail layer");
+    SRL::System::Exit(1);
+  }
+  memset(l1buf, 0, lyrSize);
 #endif
-  l2buf = allocateLowWorkRamItems<Canvas::Pixel>(lyrSize);
   buf   = gBufStorage;   // static HWRAM BSS array — never touches TLSF pool
   lpbuf = alignPanelBuffer(allocateLowWorkRamItems<Canvas::Pixel>(kPanelAllocSize));
   rpbuf = alignPanelBuffer(allocateLowWorkRamItems<Canvas::Pixel>(kPanelAllocSize));
-  if (!l1buf || !l2buf || !buf || !lpbuf || !rpbuf)
+  if (!lpbuf || !rpbuf)
   {
     SRL::Logger::LogWarning(
-        "[SCREEN] LWRAM alloc fallback: l1=%p l2=%p b=%p lp=%p rp=%p freeAfter=%lu",
-        l1buf,
-        l2buf,
-        buf,
+        "[SCREEN] LWRAM alloc fallback: lp=%p rp=%p freeAfter=%lu",
         lpbuf,
         rpbuf,
         (unsigned long)SRL::Memory::LowWorkRam::GetFreeSpace());
 
-    if (!l1buf) l1buf = allocateHighWorkRamItems<Canvas::Pixel>(lyrSize);
-    if (!l2buf) l2buf = allocateHighWorkRamItems<Canvas::Pixel>(lyrSize);
-    // buf always set to gBufStorage — no fallback needed
     if (!lpbuf) lpbuf = alignPanelBuffer(allocateHighWorkRamItems<Canvas::Pixel>(kPanelAllocSize));
     if (!rpbuf) rpbuf = alignPanelBuffer(allocateHighWorkRamItems<Canvas::Pixel>(kPanelAllocSize));
   }
 
-  if (!l1buf || !l2buf || !buf || !lpbuf || !rpbuf)
+  if (!lpbuf || !rpbuf)
   {
     SRL::Logger::LogFatal("[SCREEN] Failed to allocate frame buffers (LWRAM+HWRAM)");
     SRL::System::Exit(1);
@@ -775,8 +752,6 @@ void initSDL()
                          (unsigned long)SRL::Memory::HighWorkRam::GetFreeSpace());
   }
 
-  memset(l1buf, 0, lyrSize);
-  memset(l2buf, 0, lyrSize);
   memset(buf,   0, lyrSize);
   memset(lpbuf, 0, PANEL_WIDTH * PANEL_HEIGHT);
   memset(rpbuf, 0, PANEL_WIDTH * PANEL_HEIGHT);
@@ -786,10 +761,6 @@ void initSDL()
   lpanel->pixels = lpbuf;
   rpanel->pixels = rpbuf;
   video->pixels = nullptr;
-  // Keep software surfaces paletted so VRAM uploads can use DMA directly.
-  layer->preferRGB555 = false;
-  lpanel->preferRGB555 = false;
-  rpanel->preferRGB555 = false;
   SDL_SetSurfaceDirty(layer);
   SDL_SetSurfaceDirty(lpanel);
   SDL_SetSurfaceDirty(rpanel);
@@ -813,21 +784,15 @@ void initSDL()
 
   const int32_t mainPaletteBank = Palette::initPalette();
   SDL_SetBlitPaletteBank((int16_t)mainPaletteBank);
-  SRL::Logger::LogInfo("[INIT_TRACE] initSDL: palette done");
 
   // The software gameplay layer and title sprites are drawn through VDP1.
   // Raise the default RGB sprite bank above NBG0 so center-layer UI is not hidden by the background.
   SRL::VDP2::SpriteLayer::SetPriority(SRL::VDP2::Priority::Layer7);
-  SRL::Logger::LogInfo("[INIT_TRACE] initSDL: SpriteLayer priority set");
 
   initPanelLayer((int16_t)mainPaletteBank);
-  SRL::Logger::LogInfo("[INIT_TRACE] initSDL: initPanelLayer done");
   clearLPanel();
-  SRL::Logger::LogInfo("[INIT_TRACE] initSDL: clearLPanel done");
   clearRPanel();
-  SRL::Logger::LogInfo("[INIT_TRACE] initSDL: clearRPanel done");
   refreshPanelLayer();
-  SRL::Logger::LogInfo("[INIT_TRACE] initSDL: panels/smoke done");
 
 #if HW_DEBUG || NOIZ2SA_EMBED_BULLETML
   // NOIZ2SA_EMBED_BULLETML also covers title-sprite loading here, despite
@@ -843,12 +808,6 @@ void initSDL()
 void markPlayfieldDirty()
 {
   SDL_SetSurfaceDirty(layer);
-}
-
-/** @brief Marks a playfield rectangle as dirty. */
-void markPlayfieldDirtyRect(int x, int y, int width, int height)
-{
-  SDL_MarkDirtyRect(layer, x, y, width, height);
 }
 
 /** @brief Draws a side panel turned like the playfield, at half size, at the top of the
@@ -897,20 +856,12 @@ void waitBufCopy()
 /** @brief Presents the current frame to the display. */
 void flipScreen()
 {
-  static uint32_t flipCounter = 0;
+  refreshPanelLayer(); // normal mode: queues the playfield copy and uploads dirty panels
 
-  const uint32_t panelStartUs = SDL_GetProfileMicros();
-  const bool panelUploaded = refreshPanelLayer();
-  const uint32_t timePanelUs = SDL_GetProfileMicros() - panelStartUs;
-  (void)panelUploaded;
-  (void)timePanelUs;
-
-  uint32_t timeLayerUs = 0;
   if (screenOrientation != SCREEN_NORMAL)
   {
     // VDP1 can turn and enlarge a sprite, VDP2 cannot turn a layer: in tate the playfield
     // is uploaded as a VDP1 texture (when dirty) and drawn every frame, turned.
-    const uint32_t blitStartUs = SDL_GetProfileMicros();
     if (layer->dirty && layer->textureIndex >= 0)
     {
       // By SCU DMA instead of SDL_BlitSurface()'s CPU copy; done by the end of this
@@ -921,17 +872,9 @@ void flipScreen()
     Vector2D corners[4];
     playfieldRectToScene(0, 0, LAYER_WIDTH, LAYER_HEIGHT, corners);
     SDL_BlitSurface(layer, nullptr, video, &layerRect, corners);
-    timeLayerUs = SDL_GetProfileMicros() - blitStartUs;
     drawTatePanel(lpanel, 0);
     drawTatePanel(rpanel, SCREEN_HEIGHT - PANEL_WIDTH / 2);
   }
-  else if (layer->dirty)
-  {
-    const uint32_t blitStartUs = SDL_GetProfileMicros();
-    SDL_BlitSurface(layer, nullptr, video, &layerRect);
-    timeLayerUs = SDL_GetProfileMicros() - blitStartUs;
-  }
-  (void)timeLayerUs;
 
   uint32_t timeHwLineUs = 0;
   if (pendingLineCommandCount > 0)
@@ -948,7 +891,6 @@ void flipScreen()
   gScreenVdpPerfStats.flipPresentUs += SDL_GetProfileMicros() - flipPresentStartUs;
   gScreenVdpPerfStats.hwLineUs += timeHwLineUs;
 
-  flipCounter++;
   waitPlayfieldDma(); // tate: the texture copy must be done before the sync
   // buf is cleared (or faded) for the next frame by the slave: see startPlayfieldPrep().
 }
@@ -1018,7 +960,7 @@ static bool sPlayfieldPrepPending = false;
 void startPlayfieldPrep()
 {
   startPlayfieldDma(); // before the slave clears buf: it waits for the copy
-  if (sPlayfieldPrepPending || buf == nullptr || l1buf == nullptr)
+  if (sPlayfieldPrepPending || buf == nullptr)
   {
     return;
   }
@@ -1071,15 +1013,8 @@ void consumeScreenVdpPerfStats(ScreenVdpPerfStats *outStats)
   *outStats = gScreenVdpPerfStats;
   gScreenVdpPerfStats = ScreenVdpPerfStats{};
 
-  SDL_GetBlitStats(nullptr, nullptr, nullptr, &outStats->vdp1BlitUploadUs, &outStats->vdp1BlitDrawUs);
+  SDL_GetBlitStats(&outStats->vdp1BlitUploadUs, &outStats->vdp1BlitDrawUs);
   SDL_ResetBlitStats();
-}
-
-/** @brief Clears the main playfield buffer. */
-void clearScreen()
-{
-  memset(buf, 0, LAYER_WIDTH * LAYER_HEIGHT);
-  SDL_SetSurfaceDirty(layer);
 }
 
 /** @brief Clears the left panel buffer. */
@@ -1094,13 +1029,6 @@ void clearRPanel()
 {
   memset(rpbuf, 0, PANEL_WIDTH * PANEL_HEIGHT);
   SDL_SetSurfaceDirty(rpanel);
-}
-
-/** @brief Draws the smoke transition effect. */
-void smokeScreen()
-{
-  // The previous CPU decay pass was immediately cleared before drawing each frame.
-  // Keep smoke disabled here and rely on hardware compositing plus palette fades instead.
 }
 
 /** @brief Fills count pixels. Box and line spans are mostly 2-8 pixels, where
@@ -1200,10 +1128,8 @@ void drawLine(int x1, int y1, int x2, int y2, Canvas::Pixel color, int width, Ca
   lx = abs(x2 - x1);
   ly = abs(y2 - y1);
 
-
-  // Iter E: drawBulletsWake now passes ::buf instead of l1buf, so match both.
-  // Iter F: also allow hardware lines in GAMEOVER state (wake drawing is equally expensive).
-  if ((buf == l1buf || buf == ::buf) && (status == IN_GAME || status == GAMEOVER))
+  // In play and game over, VDP1 draws the playfield lines: cheaper than the CPU loop below.
+  if (buf == ::buf && (status == IN_GAME || status == GAMEOVER))
   {
     if (width == 1)
     {
@@ -1331,8 +1257,7 @@ int drawNum(int n, int x, int y, int s, int c1, int c2)
   for (;;)
   {
     drawLetter(n % 10, x, y, s, 1, c1, c2, lpbuf);
-    // y += (s*1.8f) / (Fxp)SCREEN_DIVISOR;
-    y += s; // (s*480) >> 9;
+    y += s;
     n /= 10;
     if (n <= 0)
       break;

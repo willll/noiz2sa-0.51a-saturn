@@ -69,13 +69,3 @@ int getDeg(int x, int y) {
   return((od+tantbl[tn]*f)&(DIV-1));
 }
 
-/** @brief Returns an integer distance between two coordinates. */
-int getDistance(int x, int y) {
-  if ( x < 0 ) x = -x;
-  if ( y < 0 ) y = -y;
-  if ( x > y ) {
-    return x + (y>>1);
-  } else {
-    return y + (x>>1);
-  }
-}

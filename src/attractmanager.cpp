@@ -345,7 +345,6 @@ static int creditsScroll;      ///< pixels the credits have moved up
 
 int initTitleAtr()
 {
-  SRL::Logger::LogDebug("[CDDA] initTitleAtr: stopMusic()");
   stopMusic();
   titleCnt = 0;
   slcStg = hiScore.stage;
@@ -774,7 +773,6 @@ void initGameoverAtr()
 {
   goCnt = 0;
   mnp = 0;
-  SRL::Logger::LogDebug("[CDDA] initGameoverAtr: fadeMusic()");
   fadeMusic(); // before the save: the music stops while it writes
   saveHiScore();
 }
@@ -817,7 +815,6 @@ void initStageClearAtr()
 {
   scCnt = 0;
   mnp = 0;
-  SRL::Logger::LogDebug("[CDDA] initStageClearAtr: fadeMusic()");
   fadeMusic();
   saveHiScore();
 }

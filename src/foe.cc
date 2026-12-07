@@ -59,8 +59,7 @@ static uint32_t sFrameFoeBudget = 0;
 static uint32_t sFrameNonBulletFoeCount = 0;
 static uint32_t sFrameBossTypeFoeCount = 0;
 
-// Runtime foe update budget.  0 = uncapped (process all foes every frame).
-// Adjusted dynamically by noiz2sa.cpp's adaptive controller each tick.
+// Foe updates per tick: 0 = all (gameplay); the title screen caps it.
 static int sRuntimeFoeBudgetLimit = 0;
 
 void setFoeBudgetLimit(int limit)
@@ -68,31 +67,14 @@ void setFoeBudgetLimit(int limit)
   sRuntimeFoeBudgetLimit = limit;
 }
 
-// Hard projectile budget for Saturn hardware stability.
-// This keeps moveFoes bounded so ship/foe updates stay responsive under stress.
-// HW_DEBUG caps are intentionally tight: each BOSS-pattern BulletML entity costs
-// ~5ms per tick (9 fire tasks × SH-2 trig, no FPU).  With 363 entities the
-// original 420-cap produced ~424ms/frame = 2 FPS.  Lowering caps here keeps
-// the worst-case moveFoes cost under ~60ms so the Saturn can sustain 15+ FPS.
-#if HW_DEBUG
-static constexpr int kMaxActiveBullets = 48;
-static constexpr int kMaxNormalBullets = 48;
-static constexpr int kMaxBossActiveBullets = 4;
-static constexpr int kMaxTotalProjectiles = 64;
-#else
+// Projectile caps: they bound moveFoes' cost and keep foe[] from filling.
 static constexpr int kMaxActiveBullets = 160;
 static constexpr int kMaxNormalBullets = 256;
 static constexpr int kMaxBossActiveBullets = 64;
 static constexpr int kMaxTotalProjectiles = 420;
-#endif
 
-// Companion cap for concurrent non-bullet (ZAKO/MIDDLE/BOSS) Foe entities -
-// unlike bullets above, this had no limit at all. Real-hardware soak testing
-// (2026-09-14, HW_DEBUG endless mode) found the exact same per-entity cost
-// mechanism (no SH-2 FPU) applies to regular enemies, not just BOSS-pattern
-// ones: FPS collapsed from ~24 to 2-9 once concurrent non-bullet count passed
-// ~18-20, with boss_peak=0 throughout every collapse episode observed - so
-// this is a general entity-count problem, not boss-specific.
+// Cap on live enemies that are not bullets: without an FPU each one is costly, and past
+// ~18-20 at once the frame rate fell from ~24 to 2-9 (hardware, 2026-09-14).
 static constexpr int kMaxNonBulletFoes = NOIZ2SA_MAX_NONBULLET_FOES;
 
 // Every spawn path checks these caps first, so the foe[] pool can never fill.
@@ -121,11 +103,6 @@ unsigned long getFoeSpawnCappedCount()
 int getFoePoolCapacity()
 {
   return FOE_MAX;
-}
-
-int getFoeCommandPoolCachedCount()
-{
-  return (int)getFoeCommandCachedCount();
 }
 
 /** @brief Returns the array index for a foe pointer. */
@@ -501,14 +478,6 @@ void moveFoes()
   int mx, my;
   int wl;
 
-#if HW_DEBUG
-  static uint32_t sFoeProbeFrames = 0u;
-  const bool probeFoe = (sFoeProbeFrames < 3u);
-  if (probeFoe)
-  {
-    SRL::Logger::LogInfo("[FOE] begin frame=%lu active=%d cursor=%d", (unsigned long)sFoeProbeFrames, foeActiveCount, sFoeUpdateCursor);
-  }
-#endif
 
   int updateBudget = foeActiveCount;
 
@@ -528,9 +497,7 @@ void moveFoes()
   }
 #endif
 
-  // Adaptive runtime budget (applied on top of compile-time PERF_MODE limit).
-  // 0 means uncapped. When set, the cursor round-robin ensures all foes are
-  // visited across consecutive frames even when the budget clips a single tick.
+  // The title's cap (0 = none); the cursor visits the skipped foes next tick.
   if (sRuntimeFoeBudgetLimit > 0 && updateBudget > sRuntimeFoeBudgetLimit)
   {
     updateBudget = sRuntimeFoeBudgetLimit;
@@ -558,12 +525,6 @@ void moveFoes()
     processed++;
     fe = &(foe[foeActiveIndices[i]]);
 
-#if HW_DEBUG
-    if (probeFoe && processed <= 20)
-    {
-      SRL::Logger::LogInfo("[FOE] step p=%d i=%d type=%d spc=%d cmd=%d", processed, i, fe->type, fe->spc, fe->cmd ? 1 : 0);
-    }
-#endif
 
     if (fe->type < 0 || fe->type >= FOE_TYPE_MAX)
     {
@@ -598,7 +559,6 @@ void moveFoes()
             removeFoeForced(fe);
             continue;
           }
-          // fe->cmd->reset();
         }
       }
       {
@@ -618,19 +578,7 @@ void moveFoes()
         }
         else
         {
-#if HW_DEBUG
-        if (probeFoe && processed <= 20)
-        {
-          SRL::Logger::LogInfo("[FOE] cmd-run p=%d hwfree=%u", processed, (unsigned)SRL::Memory::HighWorkRam::GetFreeSpace());
-        }
-#endif
-        fe->cmd->run();
-#if HW_DEBUG
-        if (probeFoe && processed <= 20)
-        {
-          SRL::Logger::LogInfo("[FOE] cmd-done p=%d", processed);
-        }
-#endif
+          fe->cmd->run();
         }
       }
       if (fe->spc == NOT_EXIST)
@@ -658,12 +606,6 @@ void moveFoes()
     fe->ppos.y = fe->pos.y - (my << wl);
     fe->cnt++;
 
-#if HW_DEBUG
-    if (probeFoe && processed <= 20)
-    {
-      SRL::Logger::LogInfo("[FOE] moved p=%d cnt=%d", processed, fe->cnt);
-    }
-#endif
 
     if (fe->spc == FOE)
     {
@@ -725,12 +667,6 @@ void moveFoes()
 
       const bool didHit = bulletHitsShip(fe);
 
-    #if HW_DEBUG
-      if (probeFoe && processed <= 20)
-      {
-        SRL::Logger::LogInfo("[FOE] shipcheck p=%d hit=%d", processed, didHit ? 1 : 0);
-      }
-    #endif
 
       if (didHit)
       {
@@ -758,13 +694,6 @@ void moveFoes()
       interval = INTERVAL_BASE * 2;
   }
 
-#if HW_DEBUG
-  if (probeFoe)
-  {
-    SRL::Logger::LogInfo("[FOE] end frame=%lu processed=%d foeNum=%d active=%d cursor=%d", (unsigned long)sFoeProbeFrames, processed, foeNum, foeActiveCount, sFoeUpdateCursor);
-    sFoeProbeFrames++;
-  }
-#endif
 
 }
 

@@ -97,9 +97,9 @@ Build outputs a `.cue` file automatically if `xorrisofs` and `iso2raw` are avail
 
 ## Performance Analysis
 
-HW_DEBUG runs (and other builds logging at INFO level) print `[HEARTBEAT]` lines with `fps=` and the average
-microseconds per frame (`perf(total= move= draw= sync=)`); compare `status=1` (in game)
-lines only. Fields: [HW_DEBUG_GUIDE.md](HW_DEBUG_GUIDE.md), "Speed: the Heartbeat Line".
+HW_DEBUG runs (and other builds logging at INFO level) print, once a second, `[HEARTBEAT]` lines with `fps=` and `[PERF]` lines with the average
+microseconds per frame over that second (`avg(total= move= rend= sync= ...)`); compare `status=1` (in game)
+lines only. Fields: [HW_DEBUG_GUIDE.md](HW_DEBUG_GUIDE.md), "Speed: the Heartbeat Lines".
 Measure speed with `HW_DEBUG=OFF`: debug builds are slower.
 
 ## Key References
