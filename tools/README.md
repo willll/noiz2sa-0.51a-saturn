@@ -81,7 +81,7 @@ The BLB string table stores 7-bit ASCII text in 8-bit bytes. XML input and outpu
 
 ### Binary Format Benefits
 
-- **40-80% smaller** than equivalent XML files
+- **About a third smaller** than the XML (26-38% per file on this game's patterns)
 - **Faster loading** - no XML parsing overhead
 - **Platform-independent** - explicit endianness and fixed-size types
 - **Complete** - supports all BulletML features
@@ -154,11 +154,9 @@ Supported conversions: .xml -> .blb or .blb -> .xml
 
 ### Performance
 
-Typical conversion times on Saturn development machine:
-
-- Single file: < 10ms
-- Directory (30 files): < 200ms
-- Large pattern (10KB XML): < 5ms
+Measured on a development PC, Python start-up included: about 60 ms for one file, and
+about 50 ms for the 32 boss patterns as one folder (the largest pattern is 2.3 KB). Python's
+start-up is most of that time.
 
 ### Integration
 
@@ -171,32 +169,11 @@ To use binary BulletML files in your Saturn port:
 
 See [`../src/bulletml_binary/BINARY_PARSER_README.md`](../src/bulletml_binary/BINARY_PARSER_README.md) for C++ integration details.
 
-## Performance Drop Report
+## Reading Performance
 
-The `perf_drop_report.py` script parses runtime timing lines (`[PERF_US]` and `[BLIT_US]`) and highlights where FPS drops happen.
-
-### What It Reports
-
-- FPS summary: average, p50, p90, p99
-- Frame time summary (`total_us`): average, p50, p90, p99
-- Drop detection using thresholds (`fps < X` or `total_us > Y`)
-- Worst spikes with context windows around each drop
-- BLIT hotspots (layer/line/panel DMA costs)
-
-### Usage
-
-```bash
-# Default input path: Tests/logs/uts.log (written by Tests/test_campaign.sh)
-python3 tools/perf_drop_report.py
-
-# Explicit log path
-python3 tools/perf_drop_report.py Tests/logs/uts.log
-
-# Custom drop thresholds and context window
-python3 tools/perf_drop_report.py Tests/logs/uts.log --fps-threshold 20 --total-threshold 50000 --window 30 --top 10
-```
-
-### Notes
-
-- The script expects runtime logs that include `[PERF_US]` and/or `[BLIT_US]` lines.
-- If no `[PERF_US]` entries are found, run a profiling build/run where these debug logs are enabled.
+The game reports its speed in `[HEARTBEAT]` lines: once a second in HW_DEBUG builds, four
+times a second in other builds logging at INFO level to the DEV_CART or the emulator
+(`SRL_LOG_OUTPUT`). They hold `fps=`, and `perf(...)` with the average
+microseconds per frame spent on logic, drawing and waiting for the display. Compare runs
+over `status=1` (in game) lines only. Field by field: `doc/HW_DEBUG_GUIDE.md`, "Speed: the
+Heartbeat Line".

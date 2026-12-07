@@ -71,7 +71,7 @@ The .blb format uses:
 - **Magic number**: `"BLB\x00"` (4 bytes)
 - **Version**: 1 (uint16_t)
 - **Little-endian**: All multi-byte values
-- **Compressed**: ~33% smaller than XML
+- **Smaller**: ~33% smaller than XML (not compressed: no XML markup)
 
 See `doc/BINARY_FORMAT.md` for complete specification.
 
@@ -92,7 +92,7 @@ python3 tools/bulletml_converter.py pattern.blb pattern_verify.xml
 
 ## Requirements
 
-- C++11 or later
+- C++23, like SaturnRingLib, whose headers the parser includes (SaturnRingLib builds with `-std=c++23`)
 - `bulletmlstate.hpp`
 - Saturn runtime headers used by this implementation: `srl_cd.hpp`, `srl_log.hpp`
 
@@ -101,8 +101,10 @@ python3 tools/bulletml_converter.py pattern.blb pattern_verify.xml
 ```cpp
 BulletMLParserBLB parser("pattern.blb");
 
+// build() returns false on a missing file or a malformed .blb; the parser has no error
+// string. The game logs the file name and skips that pattern (src/barragemanager.cc):
 if (!parser.build()) {
-    std::cerr << "Parse error: " << parser.getErrorMessage() << std::endl;
+    SRL::Logger::LogFatal("Failed to parse BulletML file: %s", "pattern.blb");
 }
 ```
 
@@ -116,18 +118,21 @@ Tested with 73 pattern files (boss + middle + zako):
 
 ## Example: Sega Saturn Integration
 
-```cpp
-// In your Saturn game code:
-#include "bulletmlparser_blb.hpp"
+The game reads each `.blb` file from the CD itself, then creates the parser from those
+bytes in Low Work RAM through `src/bulletml_factory.h` (`lwnew`, SaturnRingLib's
+placement new into LWRAM), as `src/barragemanager.cc` does:
 
-void loadPattern(const char* filename) {
-    // Binary patterns stored on CD-ROM
-    BulletMLParserBLB* parser = new BulletMLParserBLB(filename);
-    parser->build();
-    
-    // Use with existing BulletML runner
-    // (same API as XML-based parser)
+```cpp
+#include "bulletml_factory.h"
+
+// data/size: the file's bytes, already read from the CD
+BulletMLParserBLB* parser = createEmbeddedBulletMlParser(name, data, size);
+if (!parser->build()) {
+    SRL::Logger::LogFatal("Failed to parse BulletML file: %s", name);
+    destroyBulletMlParser(parser);
+    return;
 }
+// The parser is then used by the BulletML runner (same API as the XML-based parser).
 ```
 
 ## Files
