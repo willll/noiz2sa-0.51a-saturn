@@ -597,7 +597,7 @@ static constexpr const char *kCredits[] = {
     "Spectrum", "peak & Drozerix", "", "Technological", "Messup", "Centurion_of_war", "",
     "ZenoStar", "Centurion_of_war", "", "Public domain", "and CC0", "",
     "*Tools", "GCC SH-2", "CMake", "Mednafen", "libopenmpt", "",
-    "*With the help of", "Claude (Anthropic)", "", "",
+    "*With the help of", "Vbt", "Claude (Anthropic)", "", "",
     "Thank you", "for playing!",
 };
 static constexpr int kCreditsLines = sizeof(kCredits) / sizeof(kCredits[0]);
