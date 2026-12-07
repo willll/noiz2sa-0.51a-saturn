@@ -2,6 +2,13 @@
 
 Sega Saturn-focused port and modernization of Kenta Cho's abstract shoot-em-up **Noiz2sa**.
 
+## Download
+
+**[Noiz2sa for Saturn v1.0](https://github.com/willll/noiz2sa-0.51a-saturn/releases/tag/v1.0)**:
+the CD image, `noiz2sa.cue` + `noiz2sa.bin`. Keep both files in the same folder and open
+the `.cue` in an emulator or an optical drive emulator, or burn it to a CD-R. Newer
+versions will be on the [releases page](https://github.com/willll/noiz2sa-0.51a-saturn/releases).
+
 ## Project Description
 
 This repository contains the Saturn build of Noiz2sa with platform integrations for:
