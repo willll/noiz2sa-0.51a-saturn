@@ -24,6 +24,7 @@
 #include "screen.h"
 #include "vector.h"
 #include "rand.h"
+#include "loading_anim.h"
 #include "ship.h"
 #include "shot.h"
 #include "frag.h"
@@ -1420,6 +1421,7 @@ int main()
   SRL::Logger::LogInfo("[MAIN_TRACE] initSDL: sync disabled for loading phase");
   initSDL();
   SRL::Logger::LogInfo("[MAIN_TRACE] step: initSDL end");
+  startLoadingAnimation(); // on the slave, until the title or game takes over
 
   SRL::Logger::LogInfo("[MAIN_TRACE] sound-branch decision noSound=%d", noSound);
   if (!noSound)
@@ -1557,8 +1559,11 @@ int main()
     }
   }
 
+  updateLoadingProgress("Loading complete", 100);
+  stopLoadingAnimation(); // the title and the game use the slave
+  // Before the title or game shows anything, so no frame mixes it with the loading text.
+  g_loadingScreen.Clear();
 #if HW_DEBUG
-  updateLoadingProgress("Entering HW_DEBUG endless", 100);
   const int hwDebugStage = (HW_DEBUG_ENDLESS_STAGE < STAGE_NUM) ? STAGE_NUM : HW_DEBUG_ENDLESS_STAGE;
   if (hwDebugStage != HW_DEBUG_ENDLESS_STAGE)
   {
@@ -1576,12 +1581,8 @@ int main()
   SRL::Profiler::Reset(); // profile gameplay, not boot/loading (slave is idle here)
 #endif
 #else
-  updateLoadingProgress("Entering title", 100);
   initTitle();
 #endif
-  SRL::Logger::LogInfo("[MAIN_TRACE] step: g_loadingScreen.Clear begin");
-  g_loadingScreen.Clear();
-  SRL::Logger::LogInfo("[MAIN_TRACE] step: g_loadingScreen.Clear end");
 
   SRL::Logger::LogInfo("[MAIN_TRACE] step: initGamepad begin");
   const bool gamepadReady = initGamepad();

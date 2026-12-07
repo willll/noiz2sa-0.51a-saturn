@@ -153,6 +153,11 @@ inline void storePixels2(uint8_t *p, uint8_t a, uint8_t b)
 void markPlayfieldDirtyRect(int x, int y, int width, int height);
 /** @brief Presents the current frame to the display. */
 void flipScreen();
+/** @brief Outside the frame loop (loading screen): starts copying buf to the playfield
+ *  layer by SCU DMA, as gameplay does. False, and no copy, before initSDL() or in tate. */
+bool startBufCopy();
+/** @brief Waits until the copy has read all of buf. */
+void waitBufCopy();
 /** @brief Clears the main screen buffer. */
 void clearScreen();
 /** @brief Clears the left panel buffer. */
