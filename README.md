@@ -35,21 +35,23 @@ Sources:
 - D-Pad: Move ship (in game), navigate stage select (title)
 - A or B: Fire (in game), confirm/start stage (title), skip the game-over and stage-clear screens
 - L or R: Slow down the ship (hold)
-- X / Y: Sound-effect volume down / up (not saved)
-- Z: Colours: the original colours, or the blue theme of the NOIZ2SA PSP port (kept at the next save of the options or hi-scores)
+- X / Y: Sound-effect volume down / up (kept at the next save of the options or hi-scores)
+- Z: Colours: cycles the original colours, the blue theme of the NOIZ2SA PSP port and COLORBLIND, a high-contrast theme (kept at the next save of the options or hi-scores)
 - C: Background boards filled or outlines only (not saved)
 - START: Pause / resume during gameplay
 
 Notes:
 
 - Pause is toggled with START only while in-game.
-- The OP box on the title menu (right of QUIT) opens the options: colours (PSP or
-  original), screen orientation (normal, tate clockwise, tate anticlockwise) and
+- The OP box on the title menu (right of QUIT) opens the options: colours (PSP,
+  original, or COLORBLIND: high contrast on a black background, bullets white and yellow,
+  ship blue, enemies orange and purple, safe for red-green colour blindness), screen orientation (normal, tate clockwise, tate anticlockwise),
+  MUSIC and SFX volume (0 silent to 7 loudest; SFX plays a sample at the new level) and
   CREDITS. Up / down picks an option, left / right or A / B changes it, BACK returns.
   CREDITS scrolls the authors, libraries, music and licences; A or B returns. When an
   option changed, BACK saves the options to backup memory with the hi-scores, and they
   are used again at the next boot. Saves from older versions keep their hi-scores and
-  start with the default options (original colours, normal screen).
+  start with the default options (original colours, normal screen, full volume).
 - X, Y, Z and C work on every screen, including the title and pause.
 - The legacy PC controls listed later in this README are kept for historical reference.
 
@@ -376,8 +378,8 @@ SDL_mixer and Ogg Vorbis CODEC to play BGM/SE.
 
 -- Music
 
-Stages 6-10 of the Saturn port play free tracks (public domain and CC0);
-their authors and sources are listed in cd/music/CREDITS.md.
+Stages 6-10 of the Saturn port play free tracks (public domain and CC0), and the
+title screen plays any track at random; their authors and sources are listed in cd/music/CREDITS.md.
 
 
 -- License

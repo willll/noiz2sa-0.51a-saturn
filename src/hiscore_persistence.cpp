@@ -48,16 +48,19 @@ static HiScoreLoadStatus tryLoadFromDevice(Device *device, const BupDevice bupDe
   HiScoreBackupData data{};
   data.colorTheme = -1; // what a save without options leaves
   data.screenOrientation = -1;
+  data.musicVolume = -1;
+  data.sfxVolume = -1;
 
   // BUP_Read writes the whole file into data, so a save of another size (another
   // format version) would overrun this stack buffer: check the size first. A save
-  // from before the options (smaller) still holds the scores.
+  // from before the options or the volumes (smaller) still holds the scores.
   const int32_t fileSize = Device::DirInfo(bupDevice, kBackupFileName);
   if (fileSize < 0)
   {
     return HiScoreLoadStatus::NotFound;
   }
-  if (fileSize != (int32_t)sizeof(data) && fileSize != (int32_t)kHiScoreBackupSizeNoOptions)
+  if (fileSize != (int32_t)sizeof(data) && fileSize != (int32_t)kHiScoreBackupSizeNoVolumes &&
+      fileSize != (int32_t)kHiScoreBackupSizeNoOptions)
   {
     SRL::Logger::LogWarning("[HISCORE] Ignoring save of %ld bytes on device=%d (expected %u)",
                             (long)fileSize, (int)bupDevice, (unsigned)sizeof(data));

@@ -52,6 +52,8 @@ class FoeCommand : public BulletMLRunner {
   virtual Fxp getDefaultSpeed();
   /** @brief Returns the current BulletML rank value. */
   virtual Fxp getRank();
+  /** @brief BulletML's $rand: a random value in [0, 1). */
+  virtual Fxp getRand();
   /** @brief Spawns a simple bullet without extra state. */
   virtual void createSimpleBullet(Fxp direction, Fxp speed);
   /** @brief Spawns a bullet using a supplied BulletML state. */

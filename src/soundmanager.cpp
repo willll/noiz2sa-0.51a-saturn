@@ -22,7 +22,8 @@
 #include "soundmanager.h"
 
 static int useAudio = 0;
-static int sfxVolume = 7; // Ponesound PCM volume, 0 (mute) to 7
+int sfxVolume = MAX_VOLUME;   // Ponesound PCM volume, 0 (mute) to MAX_VOLUME
+int musicVolume = MAX_VOLUME; // CDDA volume, same scale
 
 #define MUSIC_NUM (EXTRA_MUSIC_FIRST + EXTRA_MUSIC_NUM)
 
@@ -163,7 +164,7 @@ void loadSounds() {
     SRL::Cd::ChangeDir((char *)nullptr); // SDRV.BIN is in the CD root; sprite loading leaves us in IMAGES
     SRL::Ponesound::Sound::Driver::Initialize(SRL::Ponesound::ADXMode::ADX2304);
     SRL::Ponesound::Sound::Driver::SetTickEnabled(true);
-    SRL::Ponesound::CD::SetVolume(7);
+    SRL::Ponesound::CD::SetVolume(musicVolume);
     // Set CDDA stereo pan to centre (0x0F = centre in the SCSP 5-bit DIPAN scale).
     // The lower 5 bits of the vol/pan byte were 0 (from SNDRAM clear); 0 = full-left,
     // which would collapse both channels to the left speaker on real hardware.
@@ -172,7 +173,7 @@ void loadSounds() {
     // pan=0x1F: pan_which=1 + panv=0 => outvol[LEFT]=basev, outvol[RIGHT]=0 (left only)
     // pan=0x0F: pan_which=0 + panv=0 => outvol[LEFT]=0,    outvol[RIGHT]=basev (right only)
     SRL::Ponesound::CD::SetPan(0x1F, 0x0F);
-    SRL::Logger::LogDebug("[SOUND] Ponesound CDDA vol=7 pan=centre(0x0F)");
+    SRL::Logger::LogDebug("[SOUND] Ponesound CDDA vol=%d pan=centre(0x0F)", musicVolume);
     ponesoundDriverInitialized = true;
   }
 
@@ -253,7 +254,7 @@ void playMusic(int idx) {
 
 #if NOIZ2SA_ENABLE_SOUND == 1
   SRL::Ponesound::Sound::Driver::SetTickEnabled(true);
-  SRL::Ponesound::CD::SetVolume(7);
+  SRL::Ponesound::CD::SetVolume(musicVolume);
   SRL::Ponesound::CD::SetPan(0x1F, 0x0F);
   SRL::Logger::LogInfo("[CDDA] backend=Ponesound stop before play track=%u", (unsigned int)track);
   SRL::Ponesound::CD::Stop();
@@ -350,12 +351,20 @@ void playChunk(int idx) {
 #endif
 }
 
-/** @brief Raises or lowers the sound-effect volume (0-7) and plays a sample at the new level. */
+static int clampVolume(int v) { return v < 0 ? 0 : v > MAX_VOLUME ? MAX_VOLUME : v; }
+
+/** @brief Raises or lowers the sound-effect volume and plays a sample at the new level. */
 void changeSfxVolume(int delta) {
-  sfxVolume += delta;
-  if (sfxVolume < 0) sfxVolume = 0;
-  if (sfxVolume > 7) sfxVolume = 7;
+  sfxVolume = clampVolume(sfxVolume + delta);
   playChunk(5); // BONUS: lets the player hear the new level
+}
+
+/** @brief Sets the music (CDDA) volume, 0 to MAX_VOLUME; takes effect at once. */
+void setMusicVolume(int volume) {
+  musicVolume = clampVolume(volume);
+#if NOIZ2SA_ENABLE_SOUND == 1
+  if (ponesoundDriverInitialized) SRL::Ponesound::CD::SetVolume(musicVolume);
+#endif
 }
 
 /** @brief Advances sound driver state once per frame. */

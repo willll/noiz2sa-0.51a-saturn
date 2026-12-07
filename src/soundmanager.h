@@ -31,6 +31,12 @@ void stopMusic();
  * @param idx Chunk index.
  */
 void playChunk(int idx);
+/** Volumes run from 0 (silent) to MAX_VOLUME, the SCSP's 3-bit level. Saved with the options. */
+#define MAX_VOLUME 7
+extern int sfxVolume, musicVolume;
+/** @brief Raises or lowers the sound-effect volume by delta and plays a sample at the new level. */
 void changeSfxVolume(int delta);
+/** @brief Sets the music volume (clamped to 0..MAX_VOLUME). */
+void setMusicVolume(int volume);
 /** @brief Advances sound playback state for the current frame. */
 void soundTick();

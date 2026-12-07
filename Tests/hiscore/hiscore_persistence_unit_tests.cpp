@@ -47,6 +47,8 @@ static HiScore makeSampleHiScore()
   hi.stage = 7;
   hi.colorTheme = 1;
   hi.screenOrientation = 2;
+  hi.musicVolume = 3;
+  hi.sfxVolume = 5;
   return hi;
 }
 
@@ -73,6 +75,8 @@ static void test_encode_then_decode_round_trip()
   EXPECT_EQ(decoded.stage, original.stage);
   EXPECT_EQ(decoded.colorTheme, original.colorTheme);
   EXPECT_EQ(decoded.screenOrientation, original.screenOrientation);
+  EXPECT_EQ(decoded.musicVolume, original.musicVolume);
+  EXPECT_EQ(decoded.sfxVolume, original.sfxVolume);
 }
 
 static void test_decode_rejects_version_mismatch()
@@ -131,6 +135,9 @@ static void test_binary_layout_matches_gp32_sequence()
   EXPECT_EQ((unsigned)(index * sizeof(int32_t)), kHiScoreBackupSizeNoOptions);
   EXPECT_EQ(words[index++], original.colorTheme);
   EXPECT_EQ(words[index++], original.screenOrientation);
+  EXPECT_EQ((unsigned)(index * sizeof(int32_t)), kHiScoreBackupSizeNoVolumes);
+  EXPECT_EQ(words[index++], original.musicVolume);
+  EXPECT_EQ(words[index++], original.sfxVolume);
   EXPECT_EQ((unsigned)(index * sizeof(int32_t)), (unsigned)sizeof(HiScoreBackupData));
 }
 

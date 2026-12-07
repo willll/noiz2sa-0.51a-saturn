@@ -2,7 +2,7 @@
 
 `stg0`-`stg5` and `stg00` are the original Noiz2sa music.
 
-Stages 6-10 play one of these free tracks at random. Each licence was checked on the
+Stages 6-10 play one of these free tracks at random; the title screen picks any track. Each licence was checked on the
 track's page on 2026-12-06. The tracker modules were rendered with openmpt123 0.8.4 and
 levelled to about the loudness of the original tracks.
 

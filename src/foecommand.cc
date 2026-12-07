@@ -234,6 +234,10 @@ Fxp FoeCommand::getRank() {
   return foe->rank;
 }
 
+Fxp FoeCommand::getRand() {
+  return Fxp::BuildRaw(randN(65536)); // 16.16 fixed point: 0 to 65535/65536
+}
+
 void FoeCommand::createSimpleBullet(Fxp direction, Fxp speed) {
   int d = fxpDirectionToLegacyWrapped(direction);
   addFoeNormalBullet(&(foe->pos), foe->rank, 

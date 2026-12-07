@@ -450,7 +450,7 @@ void initBarrages(int seed, Fxp startLevel, Fxp li) {
     insane = 0;
     SRL::Logger::LogDebug("[BARRAGE] Seeded mode: seed=%d (endless=false, insane=false)", seed);
   } else {
-    rnd = (unsigned int)SDL_GetTicks();
+    rnd = timeSeed();
     endless = 1;
     if ( seed == -2 ) insane = 1;
     else insane = 0;
