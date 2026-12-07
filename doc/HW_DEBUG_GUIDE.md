@@ -10,6 +10,11 @@
 - **No audio dependencies**: PCM SFX and CDDA BGM are disabled
 - **Direct hardware output**: Logs output to DEV_CART (Saturn debug cartridge)
 - **Instant boot**: Skips CD loading and jumps directly to an endless stage
+- **Test aids**: The ship is invincible and fires on its own; FPS, memory-pool and free-RAM overlays are shown
+
+**Not for measuring speed.** INFO logging, the overlays and auto-fire cost frame time: on
+hardware the debug build has shown about 25 fps where the release build runs 39-54 fps in
+the same kind of scene. Measure performance with a build that has `HW_DEBUG=OFF`.
 
 ### When to Use HW_DEBUG
 
@@ -45,8 +50,11 @@ When `HW_DEBUG=ON`, CMake automatically:
 1. Disables sound subsystem (`NOIZ2SA_ENABLE_SOUND=OFF`)
 2. Disables PCM SFX loading (`NOIZ2SA_ENABLE_PCM_SFX=OFF`)
 3. Embeds all BulletML patterns (zako, middle, boss) at compile time
-4. Sets log output to `DEV_CART` (hardware debug cartridge)
-5. Configures logging for hardware environment
+4. Sets log output to `DEV_CART` (hardware debug cartridge), at INFO level: the test
+   scripts look for INFO markers such as `IN_GAME (stage N) ready`
+5. Turns on invincibility (`NOIZ2SA_ENABLE_INVINCIBLE`) and auto-fire (`NOIZ2SA_ENABLE_AUTO_SHOT`)
+6. Shows the FPS, memory-pool and free HWRAM/LWRAM overlays
+7. Caps non-bullet enemies at 18 (`NOIZ2SA_MAX_NONBULLET_FOES`)
 
 ### Available Endless Stages
 
@@ -74,7 +82,7 @@ cmake --build build_hw_debug
 3. **ESP-SaturnPSU_Control Device**: Optional, for automated hardware control (reset/power)
 4. **Host Tools**: 
    - SRL_INSTALL_ROOT properly configured
-   - USB driver for USBGamers (CP2102 serial)
+   - `ftx` on the PATH (USBGamers uploader and console; the cartridge is an FTDI FT245R, USB id `0403:6001`)
    - ESP device on local network (for REST API control)
 
 ### Launch on Hardware
@@ -93,11 +101,9 @@ Or upload an existing build with SRL's launcher:
 ./tools/run_on_saturn.bat
 ```
 
-This script:
-1. Verifies `BuildDrop/noiz2sa.elf` exists
-2. Uses the SRL USBGamers uploader tool
-3. Transfers the binary to the cartridge via USB
-4. Boots the game on Saturn
+This runs SRL's `tools/scripts/run.sh USBGamers`, which:
+1. Uploads `cd/data/0.bin` to `0x06004000` with `ftx -x` and boots it
+2. Attaches the debug console with `ftx -c` (Ctrl-C to detach)
 
 ### USBGamers Recovery Preflight (Required Before Campaign Runs)
 
@@ -137,21 +143,19 @@ Campaign preflight behavior with `--psu-ip`:
 
 **Expected Output**:
 ```
-BuildDrop/noiz2sa.elf found
-Uploading via USBGamers...
+Using USBGamers cartridge
+[upload progress]
 [device logs appear here]
 ```
 
 ### Monitor Hardware Output
 
-Hardware debug output goes to the DEV_CART debug cartridge. Monitor output via:
+Hardware debug output goes to the DEV_CART debug cartridge. `./build_and_deploy.sh --saturn`
+and `./tools/run_on_saturn.bat` attach the console after the upload. To attach it on its own:
 
 ```bash
-# Via SRL serial monitor (if DEV_CART is serial-connected)
-${SRL_INSTALL_ROOT}/tools/scripts/monitor.sh
+ftx -c
 ```
-
-or examine logs after running via the SRL logger tools.
 
 ## Hardware Full-Test Script
 
@@ -177,7 +181,7 @@ The `test_hardware_full.sh` script orchestrates a complete hardware test cycle:
 2. **Power ON Phase** - Restore power to the console
 3. **Binary Upload Phase** - Upload the HW_DEBUG build via USB-GamersCartridge
 4. **Initialization Monitoring** - Captures DEV_CART console output during startup
-5. **Allocation Stress Window** - Runs 120 seconds of continuous gameplay, monitoring for allocation violations
+5. **Allocation Stress Window** - Runs 90 seconds of gameplay (`GAMEPLAY_MONITOR_SECONDS`), monitoring for allocation violations
 6. **Test Results** - Reports pass/fail verdict for Init, Alloc, and Runtime violations
 
 ### Usage
@@ -205,9 +209,9 @@ Important:
 
 The script will:
 - Power cycle the Saturn automatically
-- Upload `BuildDrop/noiz2sa.elf` via USB
+- Upload `cd/data/0.bin` via USB
 - Monitor console output and check for startup errors
-- Run 120-second gameplay window to verify stable allocation behavior
+- Run a 90-second gameplay window (`GAMEPLAY_MONITOR_SECONDS`) to verify stable allocation behavior
 - Display final test verdict (PASS or FAIL)
 
 ### PSU Endpoint Configuration
@@ -256,14 +260,14 @@ INFO : [BARRAGE] Type 0: Loaded 18 patterns
 INFO : [BARRAGE] Type 1: Loaded 23 patterns
 INFO : [BARRAGE] Type 2: Loaded 32 patterns
 INFO : [INIT] First initialization complete
-INFO : [HW_DEBUG] Skipping title/menu and booting directly into endless INSANE stage 10
+INFO : [HW_DEBUG] Skipping title/menu and booting directly into endless stage 10
 INFO : [STATE] Entering IN_GAME (stage 10)
 INFO : [BACKGROUND] NBG0 VRAM addr=0x25e20000 size=262144
 INFO : [BACKGROUND] Allocating CPU background buffers (minimal mode)
 INFO : [BACKGROUND] bg buffers allocated OK
 INFO : [BACKGROUND] NBG0 enabled priority=2 transparent=off base=0xffff
 INFO : [STATE] IN_GAME (stage 10) ready - Starting gameplay
-[MONITOR] ✓ Game initialization complete — starting alloc-stress window (120s)
+[MONITOR] ✓ Game initialization complete — starting alloc-stress window (90s)
 INFO : [GAMEPAD] Gamepad initialized successfully
 INFO : [MAIN] Main game loop starting
 [MONITOR] Alloc-stress window complete
@@ -272,7 +276,7 @@ INFO : [MAIN] Main game loop starting
 TEST RESULTS
 ========================================
 Init:     PASS (game reached IN_GAME)
-Alloc:    PASS — 0 runtime allocation violations in 120s gameplay window
+Alloc:    PASS — 0 runtime allocation violations in 90s gameplay window
 
 ✓ HARDWARE STRESS TEST PASSED
 ========================================
@@ -323,7 +327,7 @@ INFO : [ALLOC] HighWorkRam: 2048 KB free
 
 ## Allocation Stress Testing
 
-The hardware test script runs a **120-second continuous gameplay window** to validate allocation stability. This tests:
+The hardware test script runs a **90-second gameplay window** by default (`GAMEPLAY_MONITOR_SECONDS`) to validate allocation stability. This tests:
 
 1. **Enemy spawning** under high pressure (allocates/deallocates bullets and patterns)
 2. **Background updates** (VRAM reallocation for scrolling)
@@ -334,7 +338,7 @@ The hardware test script runs a **120-second continuous gameplay window** to val
 
 ✅ **PASS** when:
 - Game reaches `IN_GAME` state without crashes
-- No allocation violations logged in 120s window
+- No allocation violations logged in the gameplay window
 - Main loop continues ticking throughout
 - Render performance stays consistent (no frame glitches)
 
@@ -342,15 +346,15 @@ The hardware test script runs a **120-second continuous gameplay window** to val
 - Hang/stall during initialization (no output for >10s)
 - `ERROR: Allocation violation` appears in console
 - Crash (console stops outputting mid-gameplay)
-- Gameplay loop stops before 120s window ends
+- Gameplay loop stops before the window ends
 
 ### Manual Stress Test (Without Script)
 
 If you want to manually monitor during gameplay:
 
-1. Upload build via USB: `./tools/run_on_saturn.bat`
-2. Monitor console in separate terminal: `${SRL_INSTALL_ROOT}/tools/scripts/monitor.sh`
-3. Play continuously for 120+ seconds
+1. Upload build via USB: `./tools/run_on_saturn.bat` (it attaches the console afterwards)
+2. Play continuously for 90+ seconds
+3. Read the console
 4. Watch for allocation warnings or crashes
 
 ```bash
@@ -360,13 +364,10 @@ usbreset "FT245R USB FIFO"
 sleep 2
 ftx -c
 
-# Then upload
+# Then upload; the console follows in the same terminal
 ./tools/run_on_saturn.bat
 
-# Terminal 2: Monitor (in parallel)
-${SRL_INSTALL_ROOT}/tools/scripts/monitor.sh
-
-# Play for ~2 minutes, then check for violations
+# Play for 90 seconds or more, then check for violations
 ```
 
 ## Hardware Control via ESP-SaturnPSU_Control
@@ -492,35 +493,26 @@ export SRL_INSTALL_ROOT=/saturn/SaturnRingLib
 
 #### Device upload fails (USB connection)
 1. Check USBGamers cartridge is properly connected
-2. Verify USB driver: `ls -la /dev/ttyUSB*`
-3. Ensure user has serial permissions: `groups` should include `dialout`
-4. Try manual upload:
+2. Check the host sees it: `lsusb | grep 0403:6001` (FTDI FT245R)
+3. Reset it: power-cycle the Saturn, `usbreset "FT245R USB FIFO"`, wait 2 s, then `ftx -c`
+4. Try a manual upload:
    ```bash
-   ${SRL_INSTALL_ROOT}/tools/scripts/run.sh USBGamers BuildDrop/noiz2sa.elf
+   ftx -x cd/data/0.bin 0x06004000
    ```
 
 ### Debug Output
 
 HW_DEBUG builds log to DEV_CART by default. To see logs:
 
-1. **Via serial monitor** (if available):
-   ```bash
-   mednafen BuildDrop/noiz2sa.bin  # Emulated
-   ```
-
-2. **Via SRL logger** (hardware):
-   ```bash
-   # Depends on your DEV_CART configuration
-   # Check SRL_INSTALL_ROOT/tools for logger utilities
-   ```
+1. **On hardware:** `ftx -c` (attached automatically by `build_and_deploy.sh --saturn` and `run_on_saturn.bat`)
+2. **In Mednafen:** build with `-DSRL_LOG_OUTPUT=EMULATOR` instead; DEV_CART output only reaches the cartridge
 
 ## Performance Notes
 
-HW_DEBUG builds typically have **identical performance** to normal builds because:
-- BulletML patterns are pre-compiled (same as loaded from CD)
-- No I/O overhead for asset loading
-- Identical render and physics code paths
-- Logging overhead is minimal (DEV_CART is asynchronous)
+HW_DEBUG builds are **slower** than release builds. They log at INFO level, draw the FPS
+and memory overlays, and fire continuously; on hardware the debug build has shown about
+25 fps where the release build runs 39-54 fps. Use them to check that the game works, and
+an `HW_DEBUG=OFF` build to measure speed.
 
 ## Configuration Comparison
 
@@ -528,8 +520,11 @@ HW_DEBUG builds typically have **identical performance** to normal builds becaus
 |--------|-------------|----------------|
 | CD Image | Required | Not needed |
 | Audio | Enabled | Disabled |
+| Ship | Normal | Invincible, fires on its own |
+| Overlays | None | FPS, memory pools, free RAM |
+| Speed | Release | Slower (logging, overlays) |
 | BulletML | Loaded from CD | Embedded |
-| Boot Time | ~5-10s (CD load) | ~1s (RAM) |
+| Boot Time | ~17 s of loading from CD | ~1.3 s |
 | Log Output | Emulator/Serial | DEV_CART |
 | Testing | CD emulators | Real hardware |
 

@@ -162,6 +162,8 @@ The `HW_DEBUG` option enables a special build configuration for testing on real 
 - Sound system is disabled (PCM SFX + CDDA disabled)
 - Logs output to DEV_CART (Saturn debug cartridge)
 - Game boots directly to specified endless stage
+- The ship is invincible and fires on its own; FPS and memory overlays are shown
+- Slower than a release build (INFO logging, overlays): measure speed with `HW_DEBUG=OFF`
 - No CD image required for testing
 
 **Quick Start:**

@@ -2,8 +2,8 @@
 """Parse runtime PERF_US / BLIT_US logs and report frame-drop hotspots.
 
 Examples:
-  python3 tools/perf_drop_report.py Tests/uts.log
-  python3 tools/perf_drop_report.py Tests/uts.log --fps-threshold 20 --window 30
+  python3 tools/perf_drop_report.py Tests/logs/uts.log
+  python3 tools/perf_drop_report.py Tests/logs/uts.log --fps-threshold 20 --window 30
 """
 
 from __future__ import annotations
@@ -303,7 +303,7 @@ def print_report(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Analyze PERF_US / BLIT_US logs and detect frame drops.")
-    parser.add_argument("log_path", nargs="?", default="Tests/uts.log", help="Path to log file (default: Tests/uts.log)")
+    parser.add_argument("log_path", nargs="?", default="Tests/logs/uts.log", help="Path to log file (default: Tests/logs/uts.log, written by Tests/test_campaign.sh)")
     parser.add_argument("--fps-threshold", type=float, default=20.0, help="Drop threshold on FPS")
     parser.add_argument("--total-threshold", type=int, default=50000, help="Drop threshold on total_us")
     parser.add_argument("--window", type=int, default=30, help="Context radius in PERF samples around each drop")

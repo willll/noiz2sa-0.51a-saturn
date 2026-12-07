@@ -26,6 +26,10 @@ This folder is a navigation page for the Saturn port docs. The main project over
 - [../src/smpc/Readme.md](../src/smpc/Readme.md) - SMPC helper module notes
 - [../src/backup/Readme.md](../src/backup/Readme.md) - Backup module notes
 
+The Ponesound, SMPC and Backup readmes are the upstream projects' own. Their setup steps
+(copying the module into SaturnRingLib, `MODULES_EXTRA` in a Makefile) don't apply here:
+this repository keeps the modules in `src/` and `CMakeLists.txt` builds them with the game.
+
 ## Historical Context
 
 The original upstream README is preserved in the top-level [../README.md](../README.md) as the historical section.

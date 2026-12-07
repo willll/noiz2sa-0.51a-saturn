@@ -186,14 +186,14 @@ The `perf_drop_report.py` script parses runtime timing lines (`[PERF_US]` and `[
 ### Usage
 
 ```bash
-# Default input path: Tests/uts.log
+# Default input path: Tests/logs/uts.log (written by Tests/test_campaign.sh)
 python3 tools/perf_drop_report.py
 
 # Explicit log path
-python3 tools/perf_drop_report.py Tests/uts.log
+python3 tools/perf_drop_report.py Tests/logs/uts.log
 
 # Custom drop thresholds and context window
-python3 tools/perf_drop_report.py Tests/uts.log --fps-threshold 20 --total-threshold 50000 --window 30 --top 10
+python3 tools/perf_drop_report.py Tests/logs/uts.log --fps-threshold 20 --total-threshold 50000 --window 30 --top 10
 ```
 
 ### Notes
