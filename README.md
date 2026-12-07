@@ -57,9 +57,26 @@ Notes:
 
 ## Building
 
-The build system uses `/opt/saturn/CMake/sega_saturn.cmake` for toolchain configuration.
+### Everyday Commands
 
-### Quick Start
+`build_and_deploy.sh` wraps the build, the tests and the hardware upload:
+
+```bash
+./build_and_deploy.sh --build-only   # release CD image: BuildDrop/noiz2sa.cue + .bin
+./build_and_deploy.sh                # release build, then run it in Mednafen
+./build_and_deploy.sh --test         # build and run the 10 CTest suites (~8 min)
+./build_and_deploy.sh --saturn       # HW_DEBUG build uploaded to a real Saturn
+```
+
+The HW_DEBUG build replaces `cd/data/0.bin`: run `--build-only` again before using the
+release CD image.
+
+### With CMake
+
+The build loads the toolchain file `sega_saturn.cmake` (default
+`/opt/saturn/CMake/sega_saturn.cmake`) and finds SaturnRingLib from `-DSRL_ROOT=<path>`,
+else `SRL_INSTALL_ROOT`. Pass `-DSRL_ROOT` on the first configure if the environment
+points at an older SaturnRingLib.
 
 Prerequisites on PATH for the default full CD image flow:
 
@@ -77,27 +94,12 @@ cmake --build build
 
 **Build Outputs:**
 - `BuildDrop/noiz2sa.elf` - Main executable
-- `BuildDrop/noiz2sa.bin` - Saturn binary format (CD image)
-- `cd/data/IP.BIN` - CD metadata and system information
-- `BuildDrop/noiz2sa.cue` - CUE sheet for CD emulators
+- `cd/data/0.bin` - The game as the CD's boot program
+- `cd/data/IP.BIN` - CD boot sector
+- `BuildDrop/noiz2sa.iso` - Data track only (no music)
+- `BuildDrop/noiz2sa.bin` + `BuildDrop/noiz2sa.cue` - Full CD image with the music tracks: run or burn the `.cue`
 
-### Create ISO Image
-
-ISO images are generated automatically during the build if `xorrisofs` is available:
-
-```bash
-# Ensure you have xorrisofs installed
-apt-get install xorriso  # (Linux)
-brew install xorriso     # (macOS)
-
-# Build normally - ISO generation happens automatically
-cmake -B build
-cmake --build build
-
-# Outputs: BuildDrop/noiz2sa.iso, BuildDrop/noiz2sa.cue, etc.
-```
-
-See [doc/CD_GENERATION_GUIDE.md](doc/CD_GENERATION_GUIDE.md) for complete details.
+See [doc/BUILD_GUIDE.md](doc/BUILD_GUIDE.md) for the CD image steps and the music track list.
 
 ### Tate Mode (TV on its side)
 
@@ -119,15 +121,16 @@ is not turned.
 
 ### Documentation
 
-- [doc/BUILD_GUIDE.md](doc/BUILD_GUIDE.md) - Complete build instructions and configuration options
+- [doc/README.md](doc/README.md) - Index of all documentation
+- [doc/BUILD_GUIDE.md](doc/BUILD_GUIDE.md) - Build instructions, configuration options and the CD image
 - [doc/HW_DEBUG_GUIDE.md](doc/HW_DEBUG_GUIDE.md) - Hardware debug mode for real Saturn testing with development cartridges
-- [doc/BUILD_SYSTEM_SUMMARY.md](doc/BUILD_SYSTEM_SUMMARY.md) - SaturnRingLib and build system integration summary
-- [doc/BINARY_PARSER_README.md](doc/BINARY_PARSER_README.md) - BulletML binary parser integration guide
+- [doc/DRAWING_SYSTEM.md](doc/DRAWING_SYSTEM.md) - How a frame reaches the screen, and rules learned on hardware
+- [src/bulletml_binary/BINARY_PARSER_README.md](src/bulletml_binary/BINARY_PARSER_README.md) - BulletML binary parser integration guide
 - [doc/BINARY_FORMAT.md](doc/BINARY_FORMAT.md) - BulletML binary format specification
 
 ## Testing
 
-This project includes both host-native and Saturn SH2/emulator-backed tests.
+Nine of the ten tests run Saturn SH2 code under Mednafen; the XML parser test runs in Python on the host.
 
 ### Run All Registered CTest Suites
 
@@ -150,14 +153,23 @@ ctest -R sh2_background_animation_campaign -V
 # SH2 factory campaign (emulator-backed)
 ctest -R sh2_factory_campaign -V
 
-# Native BulletML parity test
+# BulletML parity test (SH2, emulator-backed)
 ctest -R bulletml_parity_test -V
 
-# Native BulletML latch recovery test
+# BulletML latch recovery test (SH2, emulator-backed)
 ctest -R bulletml_latch_recovery_test -V
 
-# Native hi-score persistence test
+# Hi-score persistence test (SH2, emulator-backed)
 ctest -R hiscore_persistence_test -V
+
+# Memory pressure policy test (SH2, emulator-backed)
+ctest -R memory_pressure_policy_test -V
+
+# Title menu smoke test (emulator-backed)
+ctest -R title_menu_smoke_test -V
+
+# Frame tick test (SH2, emulator-backed)
+ctest -R frame_ticks_test -V
 
 # Recursive XML parser test (python)
 ctest -R bulletml_all_xml_recursive_test -V
