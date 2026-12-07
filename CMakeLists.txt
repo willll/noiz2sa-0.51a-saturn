@@ -229,7 +229,7 @@ else()
 endif()
 
 # Background color after loading
-set(NOIZ2SA_POST_LOAD_BG_COLOR "BLACK" CACHE STRING "Background color after loading completes (shows at the screen edges)")
+set(NOIZ2SA_POST_LOAD_BG_COLOR "BLACK" CACHE STRING "Background color: behind the loading screen, then at the screen edges")
 set_property(CACHE NOIZ2SA_POST_LOAD_BG_COLOR PROPERTY STRINGS BLUE WHITE BLACK)
 
 # SGL Work Area Settings

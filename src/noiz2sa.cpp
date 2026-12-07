@@ -134,32 +134,20 @@ RandomGenerator *g_random = nullptr;
 /** @brief Performs one-time startup initialisation. */
 static void initFirst()
 {
-  const char* steps[] = {
-    "Loading preferences",
-    "Initializing random generator",
-    "Loading barrages",
-    "Loading attract manager",
-    "Initialization complete"
-  };
-  const int numSteps = sizeof(steps) / sizeof(steps[0]);
-  int stepIdx = 0;
-
   SRL::Logger::LogInfo("[INIT] First initialization starting");
-  updateLoadingProgress(steps[stepIdx], (stepIdx + 1) * 100 / numSteps);
+  updateLoadingProgress("Loading preferences", LOAD_BARRAGES);
 
   loadPreference();
   SRL::Logger::LogInfo("[INIT_TRACE] Preferences loaded");
-  stepIdx++;
-  updateLoadingProgress(steps[stepIdx], (stepIdx + 1) * 100 / numSteps);
+  updateLoadingProgress("Initializing random generator", LOAD_BARRAGES);
 
   // Initialize random number generator with the time and date
   uint32_t seed = timeSeed();
   SRL::Logger::LogInfo("[INIT_TRACE] before createRandomGenerator seed=%u", seed);
   g_random = createRandomGenerator(seed);
   SRL::Logger::LogInfo("[INIT_TRACE] after createRandomGenerator seed=%u ptr=%p", seed, g_random);
-  stepIdx++;
   SRL::Logger::LogInfo("[INIT_TRACE] before loading-progress 'Loading barrages'");
-  updateLoadingProgress(steps[stepIdx], (stepIdx + 1) * 100 / numSteps);
+  updateLoadingProgress("Loading barrages", LOAD_BARRAGES);
   SRL::Logger::LogInfo("[INIT_TRACE] after loading-progress 'Loading barrages'");
 
   SRL::Logger::LogInfo("[INIT-BARRIER] before-initBarragemanager hwfree=%lu",
@@ -168,13 +156,11 @@ static void initFirst()
   SRL::Logger::LogInfo("[INIT-BARRIER] after-initBarragemanager hwfree=%lu",
                        (unsigned long)SRL::Memory::HighWorkRam::GetFreeSpace());
   SRL::Logger::LogDebug("[INIT] Barrage manager initialized");
-  stepIdx++;
-  updateLoadingProgress(steps[stepIdx], (stepIdx + 1) * 100 / numSteps);
+  updateLoadingProgress("Loading attract manager", LOAD_TITLE);
 
   initAttractManager();
   SRL::Logger::LogDebug("[INIT] Attract manager initialized");
-  stepIdx++;
-  updateLoadingProgress(steps[stepIdx], (stepIdx + 1) * 100 / numSteps);
+  updateLoadingProgress("Initialization complete", LOAD_TITLE);
 
   SRL::Logger::LogInfo("[INIT] First initialization complete");
 }
@@ -1413,31 +1399,19 @@ int main()
   int i;
   SDL_Event event;
 
-  // Initialize the SRL core (graphics/video setup?)
-  // HighColor(20,10,50) likely sets background color in high-color mode (5-5-5 RGB?).
+  // The back colour shows behind the loading screen, then at the screen edges.
   SRL::Logger::LogInfo("[MAIN_TRACE] before SRL::Core::Initialize");
-  SRL::Core::Initialize(SRL::Types::HighColor(20, 10, 50));
+  SRL::Core::Initialize(SRL::Types::HighColor(NOIZ2SA_POST_LOAD_BG_R, NOIZ2SA_POST_LOAD_BG_G, NOIZ2SA_POST_LOAD_BG_B));
   SRL::Core::OnVblank += countVblank;
   SRL::Logger::LogInfo("[MAIN_TRACE] after SRL::Core::Initialize");
 
-  // Define loading steps for main()
-  const char* mainSteps[] = {
-    "Initializing game config",
-    "Initializing screen",
-    "Initializing sound",
-    "Entering title"
-  };
-  const int mainNumSteps = sizeof(mainSteps) / sizeof(mainSteps[0]);
-  int mainStepIdx = 0;
-
   SRL::Logger::LogInfo("[MAIN_TRACE] step: initGameConfig begin");
-  updateLoadingProgress(mainSteps[mainStepIdx], (mainStepIdx + 1) * 100 / mainNumSteps);
+  updateLoadingProgress("Initializing game config", 0);
   initGameConfig();
   SRL::Logger::LogInfo("[MAIN_TRACE] step: initGameConfig end");
-  mainStepIdx++;
 
   SRL::Logger::LogInfo("[MAIN_TRACE] step: initSDL begin");
-  updateLoadingProgress(mainSteps[mainStepIdx], (mainStepIdx + 1) * 100 / mainNumSteps);
+  updateLoadingProgress("Initializing screen", LOAD_SPRITES);
   // SRL::Core::Synchronize() deadlocks in Mednafen after initSDL() reconfigures
   // VDP2 layers (NBG1 scroll enable / VRAM cycle pattern changes).  Disable the
   // per-frame sync inside LoadingScreen::Render() for the VDP-heavy loading phase;
@@ -1446,14 +1420,13 @@ int main()
   SRL::Logger::LogInfo("[MAIN_TRACE] initSDL: sync disabled for loading phase");
   initSDL();
   SRL::Logger::LogInfo("[MAIN_TRACE] step: initSDL end");
-  mainStepIdx++;
 
   SRL::Logger::LogInfo("[MAIN_TRACE] sound-branch decision noSound=%d", noSound);
   if (!noSound)
   {
     SRL::Logger::LogInfo("[MAIN_TRACE] step: initSound begin");
     SRL::Logger::LogInfo("[MAIN_TRACE] step: initSound loading-progress begin");
-    updateLoadingProgress(mainSteps[mainStepIdx], (mainStepIdx + 1) * 100 / mainNumSteps);
+    updateLoadingProgress("Initializing sound", LOAD_SOUND);
     SRL::Logger::LogInfo("[MAIN_TRACE] step: initSound loading-progress end");
     initSound();
     loadSounds();
@@ -1463,10 +1436,9 @@ int main()
   {
     SRL::Logger::LogInfo("[MAIN] Sound disabled");
     SRL::Logger::LogInfo("[MAIN_TRACE] step: sound-disabled loading-progress begin");
-    updateLoadingProgress("Sound disabled", (mainStepIdx + 1) * 100 / mainNumSteps);
+    updateLoadingProgress("Sound disabled", LOAD_SOUND);
     SRL::Logger::LogInfo("[MAIN_TRACE] step: sound-disabled loading-progress end");
   }
-  mainStepIdx++;
 
   SRL::Logger::LogInfo("[MAIN_TRACE] step: initFirst begin");
   initFirst();
@@ -1586,7 +1558,7 @@ int main()
   }
 
 #if HW_DEBUG
-  updateLoadingProgress("Entering HW_DEBUG endless", (mainStepIdx + 1) * 100 / mainNumSteps);
+  updateLoadingProgress("Entering HW_DEBUG endless", 100);
   const int hwDebugStage = (HW_DEBUG_ENDLESS_STAGE < STAGE_NUM) ? STAGE_NUM : HW_DEBUG_ENDLESS_STAGE;
   if (hwDebugStage != HW_DEBUG_ENDLESS_STAGE)
   {
@@ -1604,7 +1576,7 @@ int main()
   SRL::Profiler::Reset(); // profile gameplay, not boot/loading (slave is idle here)
 #endif
 #else
-  updateLoadingProgress(mainSteps[mainStepIdx], (mainStepIdx + 1) * 100 / mainNumSteps);
+  updateLoadingProgress("Entering title", 100);
   initTitle();
 #endif
   SRL::Logger::LogInfo("[MAIN_TRACE] step: g_loadingScreen.Clear begin");
