@@ -56,19 +56,10 @@ inline void noteFree(std::size_t bytes, bool arrayFree) {
 }
 
 /**
- * BulletML Task Stack Memory Optimization (Hardware Stress Test Hardening):
- *
- * The task stack now uses a two-part growth strategy to reduce HWRAM pressure:
- * 1. Initial capacity set to 32 (instead of 16) to avoid immediate growth during
- *    typical patterns. Cost: +512 bytes per foe (~1% HWRAM overhead).
- * 2. Growth by +32 per expansion (instead of doubling) to reduce fragmentation and
- *    avoid oversizing when only a few additional tasks are needed.
- *    Example: 32 → 64 → 96 → 128 (instead of 32 → 64 → 128 → 256)
- *
- * Peak task utilization is now tracked (getPeakTaskCount()) to validate that the
- * optimization prevents future allocation failures under high-fanout BulletML patterns.
- * A single failure was observed at capacity=16 when an action fanout of 114 children
- * needed to grow to 128 tasks; starting at 32 with linear growth eliminates that spike.
+ * Task stack sizing: it starts at 32 tasks and grows by 32 rather than doubling
+ * (32, 64, 96, 128), so a pattern that needs a few more tasks does not take twice the
+ * memory. Starting at 16 failed on hardware when a pattern fanned out to 114 children.
+ * getPeakTaskCount() reports the largest stack seen.
  */
 
 
@@ -139,30 +130,6 @@ inline void freeBulletMlArray(T*& ptr, uint32_t count) {
     bulletml_runner_trace::noteFree(sizeof(T) * count, true);
     delete[] ptr;
     ptr = nullptr;
-}
-
-inline std::size_t getBulletMlRunnerObjectLiveBytes() {
-    return bulletml_runner_trace::stats().objectLiveBytes;
-}
-
-inline std::size_t getBulletMlRunnerArrayLiveBytes() {
-    return bulletml_runner_trace::stats().arrayLiveBytes;
-}
-
-inline std::size_t getBulletMlRunnerLiveBytes() {
-    return getBulletMlRunnerObjectLiveBytes() + getBulletMlRunnerArrayLiveBytes();
-}
-
-inline void getBulletMlRunnerObjectCallCounts(std::size_t& allocCalls, std::size_t& freeCalls) {
-    const bulletml_runner_trace::RunnerAllocStats& s = bulletml_runner_trace::stats();
-    allocCalls = s.objectAllocCalls;
-    freeCalls = s.objectFreeCalls;
-}
-
-inline void getBulletMlRunnerArrayCallCounts(std::size_t& allocCalls, std::size_t& freeCalls) {
-    const bulletml_runner_trace::RunnerAllocStats& s = bulletml_runner_trace::stats();
-    allocCalls = s.arrayAllocCalls;
-    freeCalls = s.arrayFreeCalls;
 }
 
 using SRL::Math::Types::Fxp;
@@ -351,20 +318,6 @@ public:
         getTaskPool().deinit();
     }
 
-    // Number of pool slots currently available (for heartbeat diagnostics).
-    static uint16_t GetTaskPoolFreeSlots() {
-        return getTaskPool().availableSlots();
-    }
-
-    static uint32_t GetTaskPoolReservedBytes() {
-        return static_cast<uint32_t>(TaskBufferPool::kSlotCount) *
-               TaskBufferPool::kSlotCapacity * sizeof(Task);
-    }
-
-    static uint32_t GetTaskBufferCacheBytes() {
-        return static_cast<uint32_t>(getTaskBufferCache().capacity) * sizeof(Task);
-    }
-
     static void ReleaseTaskBufferCache() {
         // Clear the single-slot cache used for grown (>kSlotCapacity) buffers.
         // Pool slots are returned incrementally by impl destructors — no pool
@@ -522,16 +475,8 @@ private:
         TASK_POP_PARAMS = 2,
     };
 
-    // Field order matters: the four pointer/int members are grouped first
-    // (each already 4-byte aligned, no gaps between them), then the three
-    // sub-word members (2+1+1 bytes) are grouped last so they pack into a
-    // single trailing 4-byte word with no padding. This gives sizeof(Task)
-    // == 20 instead of 24 (the naive largest-to-smallest order still pads
-    // to 24, since 23 content bytes round up to the next 4-byte multiple
-    // either way) - saving 4 bytes x kSlotCount x kSlotCapacity in the pool.
-    // repeat_remaining stays `int`, not narrowed: times_num (bulletmlrunner.hpp
-    // ~1484) is only warned, never clamped, past 512, so a pattern-authored
-    // repeat count could in principle exceed int16_t range.
+    // Field order packs the three small fields into one word: 20 bytes, not 24, per
+    // pool task. repeat_remaining stays int: a pattern's repeat count isn't clamped.
     struct Task {
         BulletMLNode* node;
         BulletMLNode* repeat_action;  // repeat task field
@@ -556,18 +501,10 @@ private:
         uint16_t capacity;
     };
 
-    // Pre-allocated slab pool for standard-capacity (32-task) task buffers.
-    //
-    // All concurrent task buffers are served from a single contiguous LWRAM
-    // allocation (one lwnew at InitTaskPool() time, never freed during gameplay).
-    // acquire()/release() are O(1) HWRAM stack operations — zero LWRAM heap
-    // churn across clearFoes() cycles, eliminating the fragmentation that caused
-    // the entity-count degradation (186→64→28→9) observed on real hardware.
-    //
-    // kSlotCount/kSlotCapacity are CMake-configurable (NOIZ2SA_TASKPOOL_SLOT_COUNT/
-    // NOIZ2SA_TASKPOOL_SLOT_CAPACITY). A 45-minute real-hardware endless-mode
-    // soak on 2026-09-14 peaked at 124 concurrent slots. InitTaskPool() logs the
-    // pool's actual size at boot ([BML-POOL] ... lwram_bytes=).
+    // Every standard (32-task) task buffer comes from one LWRAM block allocated at
+    // InitTaskPool(): no heap churn in play, which had fragmented LWRAM until the
+    // enemy count fell 186 -> 9 on hardware. Sizes come from CMake
+    // (NOIZ2SA_TASKPOOL_SLOT_COUNT/_CAPACITY); a 45-minute soak peaked at 124 slots.
 #ifndef NOIZ2SA_TASKPOOL_SLOT_CAPACITY
 #define NOIZ2SA_TASKPOOL_SLOT_CAPACITY 32
 #endif
@@ -636,7 +573,6 @@ private:
             return true;
         }
 
-        uint16_t availableSlots() const { return freeTop; }
     };
 
     static TaskBufferPool& getTaskPool() {
@@ -749,7 +685,7 @@ private:
             if (capacity_fail_logs_ < 12) {
                 ++capacity_fail_logs_;
                 SRL::Logger::LogWarning(
-                    "[BML-RUNNER] invalid runner pointer in ensureTaskCapacity this=%p runner=%p needed=%u cap=%u count=%u",
+                    "[BML-RUNNER] invalid runner pointer this=%p runner=%p needed=%u cap=%u count=%u",
                     static_cast<void*>(this),
                     static_cast<void*>(runner_),
                     static_cast<unsigned>(needed),
@@ -765,13 +701,15 @@ private:
             if (capacity_fail_logs_ < 12) {
                 ++capacity_fail_logs_;
                 SRL::Logger::LogWarning(
-                    "[BML-RUNNER] Task capacity hard limit (needed=%u cap=%u count=%u curr_cap=%u turn=%d wait=%d ctx_name=%u ctx_ref=%u ctx_fanout=%u ctx_children=%u)",
+                    "[BML-RUNNER] Task capacity hard limit (needed=%u cap=%u count=%u curr_cap=%u turn=%d wait=%d)",
                     static_cast<unsigned>(needed),
                     static_cast<unsigned>(kMaxTaskCapacity),
                     static_cast<unsigned>(task_count_),
                     static_cast<unsigned>(task_capacity_),
                     safeTurn,
-                    wait_until_turn_,
+                    wait_until_turn_);
+                SRL::Logger::LogWarning(
+                    "[BML-RUNNER] ... ctx_name=%u ctx_ref=%u ctx_fanout=%u ctx_children=%u",
                     static_cast<unsigned>(expand_name_),
                     static_cast<unsigned>(expand_ref_id_),
                     static_cast<unsigned>(expand_fanout_),
@@ -1689,16 +1627,10 @@ private:
     BulletMLRunnerImpl& operator=(const BulletMLRunnerImpl&);
 };
 
-// Pool for BulletMLRunnerImpl objects and the BulletMLRunnerImpl* arrays that
-// point at them. Every FoeCommand recreation (every bullet-pattern loop
-// restart) used to allocate/free these raw via lwnew/delete, unpooled -
-// unlike BulletMLState/task-buffers/FoeCommand, which all went through a
-// startup-preallocated free-list. That raw churn progressively fragmented
-// the LWRAM heap over a long play session, causing lwnew to get slower and
-// slower - the confirmed root cause of the observed FPS collapse. This pool
-// closes that gap using the same free-list technique as the sibling pools,
-// and reuses bulletml_state_pool::StatePoolState's startup-only-allocation
-// flags so one master switch still governs every BulletML allocation site.
+// Pool for BulletMLRunnerImpl objects and their pointer arrays. Every bullet-pattern
+// restart recreates them, and taking them from the heap fragmented LWRAM until the frame
+// rate collapsed in long sessions. It uses StatePoolState's startup-only flags, so one
+// switch governs every BulletML allocation.
 namespace bulletml_runner_impl_pool {
 struct FreeNode {
     FreeNode* next;

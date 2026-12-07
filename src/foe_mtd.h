@@ -71,6 +71,3 @@ int getActiveFoeCount();
 int getFoePoolCapacity();
 /** @brief Returns the cumulative count of spawns rejected by the non-bullet foe cap. */
 unsigned long getFoeSpawnCappedCount();
-
-/** @brief Returns the number of cached FoeCommand nodes kept for reuse. */
-int getFoeCommandPoolCachedCount();

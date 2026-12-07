@@ -116,24 +116,6 @@ inline void freeBulletMlRuntimeRaw(void* ptr, std::size_t bytes, bool arrayAlloc
   SRL::Memory::Free(ptr);
 }
 
-/** @brief Returns outstanding BulletML runtime object bytes. */
-inline std::size_t getBulletMlRuntimeObjectLiveBytes()
-{
-  return bulletml_runtime_trace::stats().objectLiveBytes;
-}
-
-/** @brief Returns outstanding BulletML runtime array bytes. */
-inline std::size_t getBulletMlRuntimeArrayLiveBytes()
-{
-  return bulletml_runtime_trace::stats().arrayLiveBytes;
-}
-
-/** @brief Returns total outstanding BulletML runtime bytes. */
-inline std::size_t getBulletMlRuntimeLiveBytes()
-{
-  return getBulletMlRuntimeObjectLiveBytes() + getBulletMlRuntimeArrayLiveBytes();
-}
-
 /** @brief Returns cumulative runtime object alloc/free counts. */
 inline void getBulletMlRuntimeObjectCallCounts(std::size_t& allocCalls, std::size_t& freeCalls)
 {

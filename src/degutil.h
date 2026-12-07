@@ -27,11 +27,3 @@ extern int sctbl[];
  * @return Direction index in the 0-1023 range.
  */
 int getDeg(int x, int y);
-
-/**
- * @brief Returns an integer distance between two coordinates.
- * @param x X component.
- * @param y Y component.
- * @return Distance value.
- */
-int getDistance(int x, int y);

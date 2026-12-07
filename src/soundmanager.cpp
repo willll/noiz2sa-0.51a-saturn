@@ -121,14 +121,11 @@ static int16_t loadPonesoundChunkFromCd(int idx)
 
 /** @brief Shuts down the audio backend and releases sound resources. */
 void closeSound() {
-  SRL::Logger::LogDebug("[SOUND] closeSound() called");
   if (!useAudio) {
-    SRL::Logger::LogDebug("[SOUND] closeSound: useAudio=0, skipping");
     return;
   }
 
 #if NOIZ2SA_ENABLE_SOUND == 1
-  SRL::Logger::LogDebug("[SOUND] closeSound: Stopping CDDA (Ponesound)");
   SRL::Ponesound::Sound::Driver::SetTickEnabled(false);
   SRL::Ponesound::CD::Stop();
   for (int i = 0; i < CHUNK_NUM; i++) {
@@ -139,19 +136,15 @@ void closeSound() {
 #endif
 
   useAudio = 0;
-  SRL::Logger::LogDebug("[SOUND] closeSound: Audio closed");
 }
 
 /** @brief Loads BGM and SFX assets from disc. */
 void loadSounds() {
-  SRL::Logger::LogDebug("[SOUND] loadSounds() called");
   int loaded = 0;
 
 #if NOIZ2SA_ENABLE_SOUND == 0
-  SRL::Logger::LogDebug("[SOUND] loadSounds: sound disabled at compile time");
   return;
 #else
-  SRL::Logger::LogDebug("[CDDA] stop backend=Ponesound");
 
   // Phase 1: reset the chunk table. Phase 3 opens each file itself and skips a missing one.
   for (int i = 0; i < CHUNK_NUM; i++) {
@@ -161,7 +154,6 @@ void loadSounds() {
 
   // Phase 2: start Ponesound driver once.
   if (!ponesoundDriverInitialized) {
-    SRL::Logger::LogDebug("[SOUND] Initializing Ponesound driver (deferred)");
     SRL::Cd::ChangeDir((char *)nullptr); // SDRV.BIN is in the CD root; sprite loading leaves us in IMAGES
     SRL::Ponesound::Sound::Driver::Initialize(SRL::Ponesound::ADXMode::ADX2304);
     SRL::Ponesound::Sound::Driver::SetTickEnabled(true);
@@ -174,7 +166,6 @@ void loadSounds() {
     // pan=0x1F: pan_which=1 + panv=0 => outvol[LEFT]=basev, outvol[RIGHT]=0 (left only)
     // pan=0x0F: pan_which=0 + panv=0 => outvol[LEFT]=0,    outvol[RIGHT]=basev (right only)
     SRL::Ponesound::CD::SetPan(0x1F, 0x0F);
-    SRL::Logger::LogDebug("[SOUND] Ponesound CDDA vol=%d pan=centre(0x0F)", musicVolume);
     ponesoundDriverInitialized = true;
   }
 
@@ -193,7 +184,6 @@ void loadSounds() {
     if (id >= 0) {
       chunk[i] = id;
       loadedNow++;
-      SRL::Logger::LogDebug("[SOUND] loadSounds (Ponesound): PCM chunk[%d]=%s loaded id=%d", i, chunkName[i], id);
     } else {
       SRL::Logger::LogWarning("[SOUND] loadSounds (Ponesound): PCM chunk[%d]=%s failed id=%d", i, chunkName[i], (int)id);
     }
@@ -207,20 +197,15 @@ void loadSounds() {
 
   if (loaded <= 0) {
     SRL::Logger::LogWarning("[SOUND] No SFX chunks loaded");
-  } else {
-    SRL::Logger::LogDebug("[SOUND] Loaded %d/%d SFX chunks", loaded, CHUNK_NUM);
   }
 }
 
 /** @brief Initialises the sound backend selection and runtime state. */
 void initSound() {
 #if NOIZ2SA_ENABLE_SOUND == 0
-  SRL::Logger::LogDebug("[SOUND] initSound() called (NOIZ2SA_ENABLE_SOUND=0)");
   useAudio = 0;
-  SRL::Logger::LogDebug("[SOUND] Disabled at compile time");
   return;
 #else
-  SRL::Logger::LogDebug("[SOUND] initSound() called");
 
 #  if NOIZ2SA_ENABLE_PCM_SFX == 0
   for (int i = 0; i < CHUNK_NUM; i++) {
@@ -238,7 +223,6 @@ void initSound() {
   }
   // Driver init is deferred to loadSounds() so PCM files are read from CD first.
   ponesoundDriverInitialized = false;
-  SRL::Logger::LogDebug("[SOUND] Ponesound driver init deferred until loadSounds()");
   useAudio = 1;
 #  endif
 #endif
@@ -255,13 +239,12 @@ void playMusic(int idx) {
   }
 
   const uint8_t track = musicTrackMap[idx];
-  SRL::Logger::LogInfo("[CDDA] playMusic idx=%d track=%u", idx, (unsigned int)track);
+  SRL::Logger::LogInfo("[CDDA] play music %d track=%u", idx, (unsigned int)track);
 
 #if NOIZ2SA_ENABLE_SOUND == 1
   SRL::Ponesound::Sound::Driver::SetTickEnabled(true);
   SRL::Ponesound::CD::SetVolume(musicVolume);
   SRL::Ponesound::CD::SetPan(0x1F, 0x0F);
-  SRL::Logger::LogInfo("[CDDA] backend=Ponesound stop before play track=%u", (unsigned int)track);
   SRL::Ponesound::CD::Stop();
 
   // Give the sound driver a few ticks to process the stop command before re-playing.
@@ -269,7 +252,6 @@ void playMusic(int idx) {
     SRL::Ponesound::Sound::Driver::Tick();
   }
 
-  SRL::Logger::LogInfo("[CDDA] backend=Ponesound play track=%u loop=1", (unsigned int)track);
   SRL::Ponesound::CD::PlaySingle(track, true);
 #endif
 }
@@ -312,7 +294,6 @@ void fadeMusic() {
   }
 
 #if NOIZ2SA_ENABLE_SOUND == 1
-  SRL::Logger::LogInfo("[CDDA] fadeMusic backend=Ponesound stop");
   SRL::Ponesound::CD::Stop();
 #endif
 }
@@ -324,7 +305,6 @@ void stopMusic() {
   }
 
 #if NOIZ2SA_ENABLE_SOUND == 1
-  SRL::Logger::LogInfo("[CDDA] stopMusic backend=Ponesound stop");
   SRL::Ponesound::CD::Stop();
 #endif
 }
@@ -350,7 +330,6 @@ void playChunk(int idx) {
     return;
   }
   SRL::Ponesound::Sound::Driver::SetTickEnabled(true);
-  SRL::Logger::LogDebug("[SOUND] playChunk idx=%d id=%d", idx, chunk[idx]);
   if (sfxVolume == 0) return;
   SRL::Ponesound::Pcm::Play(chunk[idx], SRL::Ponesound::PlayMode::Volatile, sfxVolume);
 #endif

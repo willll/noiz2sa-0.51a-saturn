@@ -151,7 +151,7 @@ static inline void turnBackgroundRect(BackgroundRect *rc)
 }
 
 /** @brief Positions and clips every visible board rectangle, in drawing order.
- *  Done once per render: the divisions here used to be repeated for every band. */
+ *  Done once per render, not once per band: the divisions are costly. */
 static int collectBackgroundRects(
     const Board *srcBoard,
     int srcBoardRepx,

@@ -72,15 +72,8 @@ set(SRL_MAX_TEXTURES "75" CACHE STRING "Maximum textures")
 
 # Debug configuration
 option(DEBUG "Enable debug mode" OFF)
-# LogInfo/LogWarning calls always pay their full snprintf formatting cost
-# whenever the compile-time level check passes, regardless of SRL_LOG_OUTPUT
-# (LogPrint's `if constexpr (lvl >= MinLevel)` gate is the only zero-cost
-# path - see SaturnRingLib/saturnringlib/srl_log.hpp). With ~480 LogInfo call
-# sites across this codebase, defaulting to INFO here meant every one of them
-# ran its formatting on every invocation in ordinary builds, not just
-# diagnostic ones. WARNING matches what HW_DEBUG already forces below.
-# No FORCE here (unlike before) so `-DSRL_LOG_LEVEL=INFO` still works for
-# local debugging, same as the existing SRL_LOG_OUTPUT override pattern.
+# Release logs warnings only: every enabled log call formats its line even when
+# SRL_LOG_OUTPUT is NONE. Not forced, so -DSRL_LOG_LEVEL=INFO works for local debugging.
 set(SRL_LOG_LEVEL "WARNING" CACHE STRING "Log level (0-4, empty = disabled)")
 set(SRL_LOG_OUTPUT "NONE" CACHE STRING "Log output method (EMULATOR, DEV_CART, NONE)")
 set(SRL_DEBUG_MAX_PRINT_LENGTH "45" CACHE STRING "Maximum debug print length")
@@ -178,12 +171,8 @@ if(HW_DEBUG)
     # Plain variables, not CACHE FORCE: they apply to this configure only, so
     # turning HW_DEBUG off in the same build folder brings the defaults back.
     set(SRL_LOG_OUTPUT "DEV_CART")
-    # INFO, not WARNING: the hardware test harness (test_hardware_full.sh)
-    # detects liveness/completion purely by grepping LogInfo-level markers
-    # ("[HW_DEBUG] Entering initGame()", "IN_GAME (stage N) ready", etc.) on
-    # the DEV_CART console - none of its other candidate markers exist in the
-    # source. HW_DEBUG is the diagnostic build, so paying LogInfo's
-    # formatting cost here is expected, unlike the production default above.
+    # INFO: tools/test_hardware_full.sh reads INFO lines ("IN_GAME (stage N) ready",
+    # [HEARTBEAT], [ALLOC_STRESS]) from the DEV_CART console.
     set(SRL_LOG_LEVEL "INFO")
     set(NOIZ2SA_SHOW_FPS ON)
     set(NOIZ2SA_SHOW_MEMORY_POOLS ON)

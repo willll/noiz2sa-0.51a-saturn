@@ -135,10 +135,6 @@ static int readBulletMLFiles(const char *dirPath, Barrage brg[]) {
   const HWDebugBulletML::EmbeddedPattern* patterns = nullptr;
   uint32_t patternCount = 0;
 
-  SRL::Logger::LogInfo("[INIT-BARRAGE] begin type=%s hwfree=%lu",
-                       dirPath,
-                       (unsigned long)SRL::Memory::HighWorkRam::GetFreeSpace());
-
   if (strcmp(dirPath, "ZAKO") == 0)
   {
     patterns = HWDebugBulletML::kZakoPatterns;
@@ -163,68 +159,17 @@ static int readBulletMLFiles(const char *dirPath, Barrage brg[]) {
 
   for (uint32_t patternIndex = 0; patternIndex < patternCount && i < BARRAGE_PATTERN_MAX; ++patternIndex)
   {
-    const bool isBoss = (strcmp(dirPath, "BOSS") == 0);
-    const bool detailedTrace = isBoss && (patternIndex + 1u >= 14u);
-
-    SRL::Logger::LogInfo("[INIT-BARRAGE] parse-begin type=%s idx=%lu/%lu hwfree=%lu",
-                         dirPath,
-                         (unsigned long)(patternIndex + 1u),
-                         (unsigned long)patternCount,
-                         (unsigned long)SRL::Memory::HighWorkRam::GetFreeSpace());
-
-    if (detailedTrace)
-    {
-      SRL::Logger::LogInfo("[INIT-BARRAGE] parser-create-begin type=%s idx=%lu name=%s size=%lu",
-                           dirPath,
-                           (unsigned long)(patternIndex + 1u),
-                           patterns[patternIndex].name,
-                           (unsigned long)patterns[patternIndex].size);
-    }
     brg[i].bulletml = createEmbeddedBulletMlParser(patterns[patternIndex].name, patterns[patternIndex].data, patterns[patternIndex].size);
-    if (detailedTrace)
-    {
-      SRL::Logger::LogInfo("[INIT-BARRAGE] parser-create-end type=%s idx=%lu ptr=%p hwfree=%lu",
-                           dirPath,
-                           (unsigned long)(patternIndex + 1u),
-                           brg[i].bulletml,
-                           (unsigned long)SRL::Memory::HighWorkRam::GetFreeSpace());
-    }
 
-    if (detailedTrace)
-    {
-      SRL::Logger::LogInfo("[INIT-BARRAGE] build-begin type=%s idx=%lu name=%s",
-                           dirPath,
-                           (unsigned long)(patternIndex + 1u),
-                           patterns[patternIndex].name);
-    }
     if (!brg[i].bulletml->build())
     {
       SRL::Logger::LogFatal("[HW_DEBUG] Failed to parse embedded BulletML file: %s/%s", dirPath, patterns[patternIndex].name);
       destroyBulletMlParser(brg[i].bulletml);
       SRL::System::Exit(1);
     }
-    if (detailedTrace)
-    {
-      SRL::Logger::LogInfo("[INIT-BARRAGE] build-end type=%s idx=%lu name=%s hwfree=%lu",
-                           dirPath,
-                           (unsigned long)(patternIndex + 1u),
-                           patterns[patternIndex].name,
-                           (unsigned long)SRL::Memory::HighWorkRam::GetFreeSpace());
-    }
 
-    SRL::Logger::LogInfo("[INIT-BARRAGE] parse-end type=%s idx=%lu/%lu name=%s hwfree=%lu",
-                         dirPath,
-                         (unsigned long)(patternIndex + 1u),
-                         (unsigned long)patternCount,
-                         patterns[patternIndex].name,
-                         (unsigned long)SRL::Memory::HighWorkRam::GetFreeSpace());
     i++;
   }
-
-  SRL::Logger::LogInfo("[INIT-BARRAGE] done type=%s loaded=%d hwfree=%lu",
-                       dirPath,
-                       i,
-                       (unsigned long)SRL::Memory::HighWorkRam::GetFreeSpace());
 
   return i;
 #else
@@ -233,7 +178,6 @@ static int readBulletMLFiles(const char *dirPath, Barrage brg[]) {
   const char *const *knownNames = nullptr;
   int knownNameCount = 0;
 
-  SRL::Logger::LogDebug("[BARRAGE] Reading BulletML files from directory: %s", dirPath);
 
   if (strcmp(dirPath, "ZAKO") == 0) {
     knownNames = kZakoBlbNames;
@@ -257,15 +201,12 @@ static int readBulletMLFiles(const char *dirPath, Barrage brg[]) {
   constexpr int allNum = zakoNum + middleNum + sizeof(kBossBlbNames) / sizeof(kBossBlbNames[0]);
   const int filesBefore = knownNames == kZakoBlbNames ? 0 : knownNames == kMiddleBlbNames ? zakoNum : zakoNum + middleNum;
 
-  SRL::Logger::LogInfo("[BARRAGE] ChangeDir root begin: %s", dirPath);
   SRL::Cd::ChangeDir((char *)nullptr);
   int32_t code = SRL::Cd::ChangeDir(dirPath);
-  SRL::Logger::LogInfo("[BARRAGE] ChangeDir target end: %s code=%d", dirPath, code);
   if (code < 0) {
     SRL::Logger::LogFatal("[BARRAGE] Can't open directory: %s (error code: %d)", dirPath, code);
     SRL::System::Exit(1);
   }
-  SRL::Logger::LogInfo("[BARRAGE] Directory ready: %s", dirPath);
 
   for (int entryIndex = 0; entryIndex < knownNameCount && i < BARRAGE_PATTERN_MAX; ++entryIndex) {
     const char *resolvedName = knownNames[entryIndex];
@@ -273,26 +214,10 @@ static int readBulletMLFiles(const char *dirPath, Barrage brg[]) {
     snprintf(step, sizeof(step), "Loading %s %d/%d", dirPath, entryIndex + 1, knownNameCount);
     updateLoadingProgress(step, LOAD_PERCENT(LOAD_BARRAGES, LOAD_TITLE, filesBefore + entryIndex + 1, allNum));
 
-    if (entryIndex >= 13) {
-      SRL::Logger::LogInfo("[BARRAGE] Loading late entry: %s/%s (%d/%d)", dirPath, resolvedName, entryIndex + 1, knownNameCount);
-    }
-    if (entryIndex == 0) {
-      SRL::Logger::LogInfo("[BARRAGE] First entry begin: %s/%s", dirPath, resolvedName);
-    }
-
     SRL::Cd::File patternFile(resolvedName);
-    if (entryIndex >= 13) {
-      SRL::Logger::LogInfo("[BARRAGE] Late entry exists check begin: %s/%s", dirPath, resolvedName);
-    }
     if (!patternFile.Exists()) {
       SRL::Logger::LogWarning("[BARRAGE] Missing pattern on disc: %s/%s", dirPath, resolvedName);
       continue;
-    }
-    if (entryIndex == 0) {
-      SRL::Logger::LogInfo("[BARRAGE] First entry exists ok: %s/%s", dirPath, resolvedName);
-    }
-    if (entryIndex >= 13) {
-      SRL::Logger::LogInfo("[BARRAGE] Late entry exists check end: %s/%s", dirPath, resolvedName);
     }
 
     int32_t patternSize = (int32_t)patternFile.Size.Bytes;
@@ -315,57 +240,22 @@ static int readBulletMLFiles(const char *dirPath, Barrage brg[]) {
       delete[] patternData;
       continue;
     }
-    if (entryIndex == 0) {
-      SRL::Logger::LogInfo("[BARRAGE] First entry open ok: %s/%s", dirPath, resolvedName);
-    }
-    if (entryIndex >= 13) {
-      SRL::Logger::LogInfo("[BARRAGE] Late entry open end: %s/%s", dirPath, resolvedName);
-    }
 
-    if (entryIndex >= 13) {
-      SRL::Logger::LogInfo("[BARRAGE] Late entry read begin: %s/%s sectors=%d", dirPath, resolvedName, sectorCount);
-    }
     int32_t bytesRead = patternFile.ReadSectors(sectorCount, patternData);
-    if (entryIndex >= 13) {
-      SRL::Logger::LogInfo("[BARRAGE] Late entry read end: %s/%s bytes=%d", dirPath, resolvedName, bytesRead);
-    }
-    if (entryIndex == 0) {
-      SRL::Logger::LogInfo("[BARRAGE] First entry read ok: %s/%s bytes=%d", dirPath, resolvedName, bytesRead);
-    }
-    if (entryIndex == 0) {
-      SRL::Logger::LogInfo("[BARRAGE] First entry close begin: %s/%s", dirPath, resolvedName);
-    }
     patternFile.Close();
-    if (entryIndex == 0) {
-      SRL::Logger::LogInfo("[BARRAGE] First entry close end: %s/%s", dirPath, resolvedName);
-    }
     if (bytesRead <= 0) {
       SRL::Logger::LogWarning("[BARRAGE] Failed to read pattern bytes: %s/%s", dirPath, resolvedName);
       delete[] patternData;
       continue;
     }
 
-    SRL::Logger::LogDebug("[BARRAGE] Loading BulletML file: %s/%s", dirPath, resolvedName);
-    if (entryIndex == 0) {
-      SRL::Logger::LogInfo("[BARRAGE] First entry parser create begin: %s/%s", dirPath, resolvedName);
-    }
     brg[i].bulletml = createEmbeddedBulletMlParser(resolvedName, patternData, (std::size_t)bytesRead);
-    if (entryIndex == 0) {
-      SRL::Logger::LogInfo("[BARRAGE] First entry parser create end: %s/%s", dirPath, resolvedName);
-      SRL::Logger::LogInfo("[BARRAGE] First entry build begin: %s/%s", dirPath, resolvedName);
-    }
     if (!brg[i].bulletml->build()) {
       parseFailures++;
       SRL::Logger::LogFatal("[BARRAGE] Failed to parse BulletML file: %s/%s", dirPath, resolvedName);
       destroyBulletMlParser(brg[i].bulletml);
       delete[] patternData;
       continue;
-    }
-    if (entryIndex == 0) {
-      SRL::Logger::LogInfo("[BARRAGE] First entry build ok: %s/%s", dirPath, resolvedName);
-    }
-    if (entryIndex >= 13) {
-      SRL::Logger::LogInfo("[BARRAGE] Built late entry: %s/%s (%d/%d)", dirPath, resolvedName, entryIndex + 1, knownNameCount);
     }
     delete[] patternData;
     i++;
@@ -387,33 +277,19 @@ static unsigned int rnd;
 
 /** @brief Initialises the barrage manager and loads all barrage sets. */
 void initBarragemanager() {
-  SRL::Logger::LogDebug("[BARRAGE] Initializing barrage manager");
   
   for ( int i=0 ; i<BARRAGE_TYPE_NUM ; i++ ) {
-    SRL::Logger::LogInfo("[INIT-BARRAGE] type-begin idx=%d name=%s hwfree=%lu",
-                         i,
-                         BARRAGE_DIR_NAME[i],
-                         (unsigned long)SRL::Memory::HighWorkRam::GetFreeSpace());
-    SRL::Logger::LogDebug("[BARRAGE] Loading barrage type %d: %s", i, BARRAGE_DIR_NAME[i]);
     barragePatternNum[i] = readBulletMLFiles(BARRAGE_DIR_NAME[i], barragePattern[i]);
-    SRL::Logger::LogInfo("[INIT-BARRAGE] type-end idx=%d name=%s loaded=%d hwfree=%lu",
-                         i,
-                         BARRAGE_DIR_NAME[i],
-                         barragePatternNum[i],
-                         (unsigned long)SRL::Memory::HighWorkRam::GetFreeSpace());
     SRL::Logger::LogInfo("[BARRAGE] Type %d: Loaded %d patterns", i, barragePatternNum[i]);
-    SRL::Logger::LogInfo("--------");
     for ( int j=0 ; j<barragePatternNum[i] ; j++ ) {
       barragePattern[i][j].type = i;
     }
   }
   
-  SRL::Logger::LogDebug("[BARRAGE] Barrage manager initialization complete");
 }
 
 /** @brief Releases barrage manager resources. */
 void closeBarragemanager() {
-  SRL::Logger::LogDebug("[BARRAGE] Closing barrage manager");
   
   for ( int i=0 ; i<BARRAGE_TYPE_NUM ; i++ ) {
     for ( int j=0 ; j<barragePatternNum[i] ; j++ ) {
@@ -421,7 +297,6 @@ void closeBarragemanager() {
     }
   }
   
-  SRL::Logger::LogDebug("[BARRAGE] Barrage manager closed");
 }
 
 int scene;
@@ -433,7 +308,6 @@ static Fxp level, levelInc;
 void initBarrages(int seed, Fxp startLevel, Fxp li) {
   int n1, n2, rn;
 
-  SRL::Logger::LogDebug("[BARRAGE] Initializing barrage sequences: seed=%d, startLevel=%.2f, levelInc=%.2f", seed, startLevel, li);
 
   for ( int i=0 ; i<BARRAGE_TYPE_NUM ; i++ ) {
     for ( int j=0 ; j<barragePatternNum[i] ; j++ ) {
@@ -446,7 +320,6 @@ void initBarrages(int seed, Fxp startLevel, Fxp li) {
     rnd = seed;
     endless = 0;
     insane = 0;
-    SRL::Logger::LogDebug("[BARRAGE] Seeded mode: seed=%d (endless=false, insane=false)", seed);
   } else {
     rnd = timeSeed();
     endless = 1;
@@ -454,7 +327,6 @@ void initBarrages(int seed, Fxp startLevel, Fxp li) {
     else insane = 0;
     if ( seed == -3 ) processSpeedDownBulletsNum = EASY_SPEED_DOWN_BULLETS_NUM;
     else if ( seed == -4 ) processSpeedDownBulletsNum = HARD_SPEED_DOWN_BULLETS_NUM;
-    SRL::Logger::LogDebug("[BARRAGE] Random mode: insane=%d", insane);
   }
   // Shuffle.
   for ( int i=0 ; i<BARRAGE_TYPE_NUM ; i++ ) {
@@ -477,7 +349,6 @@ void initBarrages(int seed, Fxp startLevel, Fxp li) {
   level = startLevel;
   levelInc = li;
   
-  SRL::Logger::LogDebug("[BARRAGE] Barrage sequences initialized: scene=%d, sceneCnt=%d, level=%.2f", scene, sceneCnt, level);
 }
 
 /**
@@ -599,14 +470,7 @@ void addBullets(bool allowSpawn) {
     if ( scene >= 0 && !endless && status == IN_GAME ) setClearScore();
     if ( scene%10 == 8 ) {
       sceneCnt = 999999;
-      // In HW_DEBUG, suppress all zako spawning during boss fights so entity
-      // pressure stays bounded regardless of how high the level has grown.
-      // Only the boss entity fires bullets, keeping total entities manageable.
-#if HW_DEBUG
-      zakoAppCnt = 0;
-#else
       zakoAppCnt = ZAKO_APP_TERM;
-#endif
       setBarrages(level, true, false);
       addBossBullet();
     } else {
@@ -632,11 +496,6 @@ void addBullets(bool allowSpawn) {
       if ( i > 0 ) break;
       if ( zakoAppCnt <= 0 ) break;
       zakoAppCnt--;
-#if HW_DEBUG
-      // Suppress new zako spawning when entity pressure is already high.
-      // Prevents runaway accumulation that collapses FPS on real hardware.
-      if ( getActiveFoeCount() >= 150 ) continue;
-#endif
     }
     type = barrage[i]->type;
     // An additional enemy appears when there is no enemy of the same type.
@@ -681,14 +540,6 @@ void bossDestroyed() {
 void addBossBullet() {
   Foe *bl;
   bossBullet = nullptr;
-#if HW_DEBUG
-  // At high level (cycle 4+), setBarrages() produces 5-6 boss-active bullets
-  // each running expensive 9-task BOSS BulletML.  That fills kMaxTotalProjectiles
-  // within 60 frames, driving moveFoes to ~424ms/frame on the SH-2.  Limit to
-  // one boss-active bullet in HW_DEBUG to keep the entity cascade manageable.
-  static constexpr int kHwDebugMaxBossActive = 1;
-  int hwDebugBossActiveCount = 0;
-#endif
   for ( int i=0 ; i<barrageNum ; i++ ) {
     if ( barrage[i]->type != 2 ) continue;
     if ( bossBullet == nullptr ) {
@@ -696,10 +547,6 @@ void addBossBullet() {
 		  BOSS_TYPE, BOSS_SHIELD, barrage[i]->bulletml);
       bossBullet = bl;
     } else {
-#if HW_DEBUG
-      if (hwDebugBossActiveCount >= kHwDebugMaxBossActive) continue;
-      ++hwDebugBossActiveCount;
-#endif
       bl = addFoeBossActiveBullet(SCAN_WIDTH_8/2, SCAN_HEIGHT_8/5, barrage[i]->rank, 512, 0,
 				  barrage[i]->bulletml);
     }

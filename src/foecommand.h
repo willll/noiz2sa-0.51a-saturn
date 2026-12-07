@@ -84,7 +84,6 @@ FoeCommand* createFoeCommand(BulletMLParserBLB* parser, struct foe* f);
 FoeCommand* createFoeCommand(BulletMLState* state, struct foe* f);
 void destroyFoeCommand(FoeCommand*& cmd);
 void preallocateFoeCommandPool(std::size_t count);
-std::size_t getFoeCommandCachedCount();
 
 
 

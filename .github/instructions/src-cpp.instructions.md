@@ -38,7 +38,7 @@ Import SRL namespaces at file scope (not inside functions or classes). Use the m
 
 ```cpp
 using SRL::Math::Types::Fxp;          // preferred for single type
-using namespace SRL::Logger;           // LogInfo, LogDebug, LogFatal
+using namespace SRL::Logger;           // LogInfo, LogWarning, LogFatal
 using namespace SRL::Input;            // Digital, pad state
 using namespace SRL::Types;            // HighColor, etc.
 ```
@@ -72,7 +72,7 @@ if (!ptr) {
 }
 ```
 
-Use `LogWarning()` for recoverable issues, `LogInfo()` for startup milestones, `LogDebug()` for detailed traces (compiled out in release builds).
+Use `LogWarning()` for recoverable issues and `LogInfo()` for startup milestones. Don't add `LogDebug()`/`LogTrace()`: no build prints levels below INFO, yet their arguments are still evaluated. Keep a log line under 120 characters (`SRL_DEBUG_MAX_LOG_LENGTH`); longer ones are cut.
 
 ## File Structure
 

@@ -44,7 +44,6 @@
 #include "foecommand.h"
 #include "frame_ticks.h"
 
-
 static int noSound = 0;
 
 #if defined(NOIZ2SA_BULLETML_STARTUP_ONLY_POLICY) && (NOIZ2SA_BULLETML_STARTUP_ONLY_POLICY != 0)
@@ -59,7 +58,7 @@ static void applyBulletMlRuntimeAllocPolicy(bool enabled, const char* phase)
   setBulletMlStartupOnlyAllocationPolicy(enabled);
   const BulletMlRuntimeAllocPolicySnapshot snapshot = getBulletMlRuntimeAllocPolicySnapshot();
   SRL::Logger::LogInfo(
-      "[BML-POLICY] phase=%s enabled=%d runner_startup_only=%d runner_prealloc=%d state_startup_only=%d state_prealloc=%d",
+      "[BML-POLICY] phase=%s on=%d runner(startup_only=%d prealloc=%d) state(startup_only=%d prealloc=%d)",
       phase ? phase : "(null)",
       enabled ? 1 : 0,
       snapshot.runnerStartupOnly ? 1 : 0,
@@ -109,7 +108,7 @@ static void checkRuntimeAllocs()
   const BulletMlHeapAllocs now = bulletMlHeapAllocCalls();
   if (now.total() != sAllocBaseline.total())
   {
-    SRL::Logger::LogWarning("[ALLOC_STRESS] RUNTIME ALLOC DURING GAMEPLAY: +%lu BulletML heap allocs (pool empty: objects +%lu arrays +%lu runner objects +%lu runner arrays +%lu) status=%d tick=%d",
+    SRL::Logger::LogWarning("[ALLOC_STRESS] RUNTIME ALLOC DURING GAMEPLAY: +%lu (obj +%lu arr +%lu robj +%lu rarr +%lu) status=%d tick=%d",
                             (unsigned long)(now.total() - sAllocBaseline.total()),
                             (unsigned long)(now.objects - sAllocBaseline.objects),
                             (unsigned long)(now.arrays - sAllocBaseline.arrays),
@@ -123,9 +122,7 @@ static void checkRuntimeAllocs()
 // (barragemanager.cc, screen.cpp).  All logic lives in LoadingScreen.
 void updateLoadingProgress(const char *step, int percent)
 {
-  SRL::Logger::LogInfo("[MAIN_TRACE] loading-progress begin step='%s' percent=%d", step ? step : "(null)", percent);
   g_loadingScreen.Update(step, percent);
-  SRL::Logger::LogInfo("[MAIN_TRACE] loading-progress end step='%s'", step ? step : "(null)");
 }
 
 // Global random number generator (using SRL::Math namespace which is aliased to SaturnMath)
@@ -139,28 +136,17 @@ static void initFirst()
   updateLoadingProgress("Loading preferences", LOAD_BARRAGES);
 
   loadPreference();
-  SRL::Logger::LogInfo("[INIT_TRACE] Preferences loaded");
   updateLoadingProgress("Initializing random generator", LOAD_BARRAGES);
 
   // Initialize random number generator with the time and date
   uint32_t seed = timeSeed();
-  SRL::Logger::LogInfo("[INIT_TRACE] before createRandomGenerator seed=%u", seed);
   g_random = createRandomGenerator(seed);
-  SRL::Logger::LogInfo("[INIT_TRACE] after createRandomGenerator seed=%u ptr=%p", seed, g_random);
-  SRL::Logger::LogInfo("[INIT_TRACE] before loading-progress 'Loading barrages'");
   updateLoadingProgress("Loading barrages", LOAD_BARRAGES);
-  SRL::Logger::LogInfo("[INIT_TRACE] after loading-progress 'Loading barrages'");
 
-  SRL::Logger::LogInfo("[INIT-BARRIER] before-initBarragemanager hwfree=%lu",
-                       (unsigned long)SRL::Memory::HighWorkRam::GetFreeSpace());
   initBarragemanager();
-  SRL::Logger::LogInfo("[INIT-BARRIER] after-initBarragemanager hwfree=%lu",
-                       (unsigned long)SRL::Memory::HighWorkRam::GetFreeSpace());
-  SRL::Logger::LogDebug("[INIT] Barrage manager initialized");
   updateLoadingProgress("Loading attract manager", LOAD_TITLE);
 
   initAttractManager();
-  SRL::Logger::LogDebug("[INIT] Attract manager initialized");
   updateLoadingProgress("Initialization complete", LOAD_TITLE);
 
   SRL::Logger::LogInfo("[INIT] First initialization complete");
@@ -175,18 +161,14 @@ void quitLast()
   if (!noSound)
   {
     closeSound();
-    SRL::Logger::LogDebug("[QUIT] Sound closed");
   }
 
   savePreference();
-  SRL::Logger::LogDebug("[QUIT] Preferences saved");
 
   closeBarragemanager();
-  SRL::Logger::LogDebug("[QUIT] Barrage manager closed");
 
   destroyRandomGenerator(g_random);
   closeGamepad();
-  SRL::Logger::LogInfo("[QUIT] Random generator cleaned up");
 
   SRL::Logger::LogInfo("[QUIT] Shutdown sequence complete - Exiting");
   SRL::System::Exit(1);
@@ -241,14 +223,12 @@ void initTitle()
   status = TITLE;
 
   stg = initTitleAtr();
-  SRL::Logger::LogDebug("[TITLE] Title attributes initialized (stage: %d)", stg);
 
   initShip();
   initShots();
   initFrags();
   initBonuses();
   initBackground();
-  SRL::Logger::LogDebug("[TITLE] Game objects initialized");
 
   setStageBackground(1);
   // Any of the game's tracks at random, not the one the title played last. Not g_random,
@@ -258,7 +238,6 @@ void initTitle()
   if (titleMusic == lastTitleMusic)
     titleMusic = (titleMusic + 1) % (EXTRA_MUSIC_FIRST + EXTRA_MUSIC_NUM);
   lastTitleMusic = titleMusic;
-  SRL::Logger::LogDebug("[CDDA] TITLE: playMusic(%d)", titleMusic);
   preloadChunksNow();
   playMusic(titleMusic);
   initTitleStage(stg);
@@ -290,15 +269,9 @@ void initGame(int stg)
   initFrags();
   initBonuses();
   initBackground();
-  SRL::Logger::LogDebug("[GAME] Stage %d: Game objects initialized", stg);
 
   initBarrages(stagePrm[stg].seed, stagePrm[stg].startLevel, stagePrm[stg].levelInc);
   initGameState(stg);
-  SRL::Logger::LogDebug("[GAME] Stage %d: Barrage initialized (enemies=%d, speed=%d, density=%d)",
-                        stg,
-                        stagePrm[stg].seed,
-                        stagePrm[stg].startLevel.As<int>(),
-                        stagePrm[stg].levelInc.As<int>());
 
   preloadChunksNow();
   if (stg < STAGE_NUM)
@@ -315,7 +288,6 @@ void initGame(int stg)
       lastExtra = pick;
       music = EXTRA_MUSIC_FIRST + pick;
     }
-    SRL::Logger::LogDebug("[CDDA] IN_GAME: playMusic(%d) for stage=%d", music, stg);
     playMusic(music);
   }
   else
@@ -323,20 +295,16 @@ void initGame(int stg)
     if (!insane)
     {
       setStageBackground(0);
-      SRL::Logger::LogDebug("[CDDA] IN_GAME endless-normal: playMusic(0)");
       playMusic(0);
     }
     else
     {
       setStageBackground(6);
-      SRL::Logger::LogDebug("[CDDA] IN_GAME endless-insane: playMusic(6)");
       playMusic(6);
-      SRL::Logger::LogDebug("[GAME] Endless stage: INSANE mode activated");
     }
   }
 
-  // Step 1 wiring: production transition point for startup-only policy.
-  // This is default-off until subsequent steps complete full startup preallocation.
+  // Off unless NOIZ2SA_BULLETML_STARTUP_ONLY_POLICY is set: from here BulletML may not allocate.
   applyBulletMlRuntimeAllocPolicy(kEnableGameplayStartupOnlyAllocationPolicy, "INGAME_READY");
 
   SRL::Logger::LogInfo("[STATE] IN_GAME (stage %d) ready - Starting gameplay", stg);
@@ -395,13 +363,13 @@ struct MovePhaseTimings {
 };
 
 struct DrawPhaseTimings {
-  uint32_t memset;
+  uint32_t waitPrep;
   uint32_t background;
   uint32_t bonuses;
   uint32_t foes;
   uint32_t bulletsWake;
   uint32_t frags;
-  uint32_t blend;
+  uint32_t trail;
   uint32_t shots;
   uint32_t ship;
   uint32_t bullets;
@@ -542,18 +510,6 @@ static inline bool shouldClearBulletMlAllocFailureLatch(uint32_t hwFree, int liv
   return true;
 }
 
-#if HW_DEBUG || NOIZ2SA_LOG_TO_DEV_CART
-static volatile uint8_t gDiagPhaseTag = 0u;
-static inline void setDiagPhase(uint8_t tag)
-{
-  gDiagPhaseTag = tag;
-}
-#else
-static inline void setDiagPhase(uint8_t)
-{
-}
-#endif
-
 static void move()
 {
   uint32_t phaseStart;
@@ -600,16 +556,6 @@ static void move()
       ? ((tick & titleSpawnMask) == 0)
       : (!throttleSpawns || ((tick & 1) == 0));
 
-#if HW_DEBUG
-  if ((tick % 60) == 0)
-  {
-    SRL::Logger::LogInfo("[FOECMD_POOL] cached=%d task_cache=%u hwfree=%u",
-                         getFoeCommandPoolCachedCount(),
-                         (unsigned)BulletMLRunnerImpl::GetTaskBufferCacheCapacity(),
-                         (unsigned)hwFree);
-  }
-#endif
-
   // BulletML allocations can fail transiently under pressure. Retry with a short
   // cooldown and minimum free-memory guard to avoid allocation thrash.
   if (shouldClearBulletMlAllocFailureLatch(hwFree, liveProjectiles))
@@ -634,17 +580,14 @@ static void move()
       clearFoes();
     }
 
-    setDiagPhase(11u);
     phaseStart = SDL_GetProfileMicros();
     moveTitleMenu();
     gMovePhaseTimings.titleMenu += SDL_GetProfileMicros() - phaseStart;
     
-    setDiagPhase(12u);
     phaseStart = SDL_GetProfileMicros();
     moveBackground();
     gMovePhaseTimings.background += SDL_GetProfileMicros() - phaseStart;
     
-    setDiagPhase(13u);
     phaseStart = SDL_GetProfileMicros();
     if (allowAddBulletsThisTick)
     {
@@ -652,103 +595,39 @@ static void move()
     }
     gMovePhaseTimings.addBullets += SDL_GetProfileMicros() - phaseStart;
     
-    setDiagPhase(14u);
     phaseStart = SDL_GetProfileMicros();
     moveFoes();
     gMovePhaseTimings.foes += SDL_GetProfileMicros() - phaseStart;
     break;
     
   case IN_GAME:
-#if HW_DEBUG
-    {
-      static uint32_t sMoveProbeCount = 0u;
-      const bool probeMove = (sMoveProbeCount < 4u);
-      if (probeMove)
-      {
-        SRL::Logger::LogInfo("[MOVE] begin idx=%lu", (unsigned long)sMoveProbeCount);
-      }
-#endif
-  setDiagPhase(21u);
     phaseStart = SDL_GetProfileMicros();
-    #if HW_DEBUG
-    if (probeMove) SRL::Logger::LogInfo("[MOVE] pre-bg");
-    #endif
     moveBackground();
     gMovePhaseTimings.background += SDL_GetProfileMicros() - phaseStart;
-    #if HW_DEBUG
-    if (probeMove) SRL::Logger::LogInfo("[MOVE] post-bg");
-    #endif
     
-    setDiagPhase(22u);
     phaseStart = SDL_GetProfileMicros();
-    #if HW_DEBUG
-    if (probeMove) SRL::Logger::LogInfo("[MOVE] pre-addBullets");
-    #endif
     addBullets(allowAddBulletsThisTick);
     gMovePhaseTimings.addBullets += SDL_GetProfileMicros() - phaseStart;
-    #if HW_DEBUG
-    if (probeMove) SRL::Logger::LogInfo("[MOVE] post-addBullets");
-    #endif
     
-    setDiagPhase(23u);
     phaseStart = SDL_GetProfileMicros();
-    #if HW_DEBUG
-    if (probeMove) SRL::Logger::LogInfo("[MOVE] pre-shots");
-    #endif
     moveShots();
     gMovePhaseTimings.shots += SDL_GetProfileMicros() - phaseStart;
-    #if HW_DEBUG
-    if (probeMove) SRL::Logger::LogInfo("[MOVE] post-shots");
-    #endif
     
-    setDiagPhase(24u);
     phaseStart = SDL_GetProfileMicros();
-    #if HW_DEBUG
-    if (probeMove) SRL::Logger::LogInfo("[MOVE] pre-ship");
-    #endif
     moveShip();
     gMovePhaseTimings.ship += SDL_GetProfileMicros() - phaseStart;
-    #if HW_DEBUG
-    if (probeMove) SRL::Logger::LogInfo("[MOVE] post-ship");
-    #endif
     
-    setDiagPhase(25u);
     phaseStart = SDL_GetProfileMicros();
-    #if HW_DEBUG
-    if (probeMove) SRL::Logger::LogInfo("[MOVE] pre-foes");
-    #endif
     moveFoes();
     gMovePhaseTimings.foes += SDL_GetProfileMicros() - phaseStart;
-    #if HW_DEBUG
-    if (probeMove) SRL::Logger::LogInfo("[MOVE] post-foes");
-    #endif
     
-    setDiagPhase(26u);
     phaseStart = SDL_GetProfileMicros();
-    #if HW_DEBUG
-    if (probeMove) SRL::Logger::LogInfo("[MOVE] pre-frags");
-    #endif
     moveFrags();
     gMovePhaseTimings.frags += SDL_GetProfileMicros() - phaseStart;
-    #if HW_DEBUG
-    if (probeMove) SRL::Logger::LogInfo("[MOVE] post-frags");
-    #endif
     
-    setDiagPhase(27u);
     phaseStart = SDL_GetProfileMicros();
-    #if HW_DEBUG
-    if (probeMove) SRL::Logger::LogInfo("[MOVE] pre-bonuses");
-    #endif
     moveBonuses();
     gMovePhaseTimings.bonuses += SDL_GetProfileMicros() - phaseStart;
-    #if HW_DEBUG
-    if (probeMove) SRL::Logger::LogInfo("[MOVE] post-bonuses");
-    if (probeMove)
-    {
-      sMoveProbeCount++;
-    }
-    }
-    #endif
     break;
     
   case GAMEOVER:
@@ -824,64 +703,35 @@ static void draw()
     accumUs += SDL_GetProfileMicros() - startUs;
   };
 
-  // Iter E: Collapse two-layer blend architecture.  l2buf was always zero
-  // (nothing writes it) so blendScreen() was just copying l1buf→buf.
-  // Draw everything directly into buf; saves 2×memset(38400B on LWRAM) ≈ 20ms
-  // and eliminates the 21ms blend copy entirely (~31ms total saving).
-#if HW_DEBUG
-  if (gDrawPhaseFrameCount < 1)
-    SRL::Logger::LogInfo("[BUF] buf=%p lyrSize=%u pre-memset hwfree=%u",
-                         (void*)buf, (unsigned)lyrSize,
-                         (unsigned)SRL::Memory::HighWorkRam::GetFreeSpace());
-#endif
   // The slave prepared buf (smoke trails or clear, then bonus stars) after the last sync.
-  traceDraw(gDrawPhaseTimings.memset, []() { waitPlayfieldPrep(); });
-#if HW_DEBUG
-  if (gDrawPhaseFrameCount < 3) SRL::Logger::LogInfo("[DRAW] post-memset hwfree=%u", (unsigned)SRL::Memory::HighWorkRam::GetFreeSpace());
-#endif
+  traceDraw(gDrawPhaseTimings.waitPrep, []() { waitPlayfieldPrep(); });
 
   switch (status)
   {
   case TITLE:
     // Draw background.
-    setDiagPhase(41u);
     traceDraw(gDrawPhaseTimings.background, []() { drawBackground(); });
-    setDiagPhase(42u);
     if (!creditsShown()) // VDP1 enemies would pass over the credits panel
     {
       traceDraw(gDrawPhaseTimings.foes, []() { drawFoes(); });
-      setDiagPhase(43u);
       traceDraw(gDrawPhaseTimings.bulletsWake, []() { drawBulletsWake(); });
     }
-    setDiagPhase(44u);
-    traceDraw(gDrawPhaseTimings.blend, []() { saveTrailLayer(); markPlayfieldDirty(); });
+    traceDraw(gDrawPhaseTimings.trail, []() { saveTrailLayer(); markPlayfieldDirty(); });
     // Draw foreground.
-    setDiagPhase(45u);
     if (!creditsShown())
       traceDraw(gDrawPhaseTimings.bullets, []() { drawBullets(); });
-    setDiagPhase(46u);
     traceDraw(gDrawPhaseTimings.score, []() { drawScore(); });
-    setDiagPhase(47u);
     traceDraw(gDrawPhaseTimings.clearRPanel, []() { clearRPanel(); });
-    setDiagPhase(48u);
     traceDraw(gDrawPhaseTimings.title, []() { drawTitle(); });
-    setDiagPhase(49u);
     traceDraw(gDrawPhaseTimings.titleMenu, []() { drawTitleMenu(); });
     break;
   case IN_GAME:
     // Draw background.
     traceDraw(gDrawPhaseTimings.background, []() { drawBackground(); });
-#if HW_DEBUG
-    if (gDrawPhaseFrameCount < 3) SRL::Logger::LogInfo("[DRAW] post-bg hwfree=%u", (unsigned)SRL::Memory::HighWorkRam::GetFreeSpace());
-#endif
     traceDraw(gDrawPhaseTimings.bonuses, []() { drawBonuses(); });
     traceDraw(gDrawPhaseTimings.foes, []() { drawFoes(); });
-#if HW_DEBUG
-    if (gDrawPhaseFrameCount < 3) SRL::Logger::LogInfo("[DRAW] post-foes hwfree=%u", (unsigned)SRL::Memory::HighWorkRam::GetFreeSpace());
-#endif
-    // Iter G: Alternate wake/frag draws every other frame to save ~2-4ms rend.
-    // Iter M: At high bullet counts (>100), skip wake every 4th frame (75% skip).
-    // Iter N: At very high bullet counts (>200), disable wake draws entirely (screen saturated).
+    // Wakes cost 2-4 ms: draw them every other frame, 1 frame in 4 above 100 bullets,
+    // and not at all above 200, when the screen is full anyway.
     {
       const int liveBullets = getLiveProjectileCount();
       const bool doWake = (liveBullets > 200) ? false :
@@ -889,33 +739,26 @@ static void draw()
       if (doWake)
       {
         traceDraw(gDrawPhaseTimings.bulletsWake, []() { drawBulletsWake(); });
-        traceDraw(gDrawPhaseTimings.frags, []() { drawFrags(); });
       }
     }
-    traceDraw(gDrawPhaseTimings.blend, []() { saveTrailLayer(); markPlayfieldDirty(); });
+    traceDraw(gDrawPhaseTimings.frags, []() { drawFrags(); });
+    traceDraw(gDrawPhaseTimings.trail, []() { saveTrailLayer(); markPlayfieldDirty(); });
     // Draw forground.
     traceDraw(gDrawPhaseTimings.shots, []() { drawShots(); });
     traceDraw(gDrawPhaseTimings.ship, []() { drawShip(); });
     traceDraw(gDrawPhaseTimings.bullets, []() { drawBullets(); });
-#if HW_DEBUG
-    if (gDrawPhaseFrameCount < 3) SRL::Logger::LogInfo("[DRAW] post-bullets hwfree=%u", (unsigned)SRL::Memory::HighWorkRam::GetFreeSpace());
-#endif
     traceDraw(gDrawPhaseTimings.score, []() { drawScore(); });
-#if HW_DEBUG
-    if (gDrawPhaseFrameCount < 3) SRL::Logger::LogInfo("[DRAW] post-score hwfree=%u", (unsigned)SRL::Memory::HighWorkRam::GetFreeSpace());
-#endif
     break;
   case GAMEOVER:
     // Draw background.
     traceDraw(gDrawPhaseTimings.background, []() { drawBackground(); });
     traceDraw(gDrawPhaseTimings.foes, []() { drawFoes(); });
-    // Iter G: Alternate wake/frag draws every other frame.
-    if ((sDrawFrame & 1) == 0)
+    if ((sDrawFrame & 1) == 0) // wakes every other frame, as in play
     {
       traceDraw(gDrawPhaseTimings.bulletsWake, []() { drawBulletsWake(); });
-      traceDraw(gDrawPhaseTimings.frags, []() { drawFrags(); });
     }
-    traceDraw(gDrawPhaseTimings.blend, []() { saveTrailLayer(); markPlayfieldDirty(); });
+    traceDraw(gDrawPhaseTimings.frags, []() { drawFrags(); });
+    traceDraw(gDrawPhaseTimings.trail, []() { saveTrailLayer(); markPlayfieldDirty(); });
     // Draw forground.
     traceDraw(gDrawPhaseTimings.shots, []() { drawShots(); });
     traceDraw(gDrawPhaseTimings.bullets, []() { drawBullets(); });
@@ -927,7 +770,7 @@ static void draw()
     traceDraw(gDrawPhaseTimings.background, []() { drawBackground(); });
     traceDraw(gDrawPhaseTimings.bonuses, []() { drawBonuses(); });
     traceDraw(gDrawPhaseTimings.frags, []() { drawFrags(); });
-    traceDraw(gDrawPhaseTimings.blend, []() { saveTrailLayer(); markPlayfieldDirty(); });
+    traceDraw(gDrawPhaseTimings.trail, []() { saveTrailLayer(); markPlayfieldDirty(); });
     // Draw forground.
     traceDraw(gDrawPhaseTimings.shots, []() { drawShots(); });
     traceDraw(gDrawPhaseTimings.ship, []() { drawShip(); });
@@ -939,13 +782,12 @@ static void draw()
     traceDraw(gDrawPhaseTimings.background, []() { drawBackground(); });
     traceDraw(gDrawPhaseTimings.bonuses, []() { drawBonuses(); });
     traceDraw(gDrawPhaseTimings.foes, []() { drawFoes(); });
-    // Iter G: Alternate wake draw every other frame (same as IN_GAME/GAMEOVER).
-    if ((sDrawFrame & 1) == 0)
+    if ((sDrawFrame & 1) == 0) // wakes every other frame, as in play
     {
       traceDraw(gDrawPhaseTimings.bulletsWake, []() { drawBulletsWake(); });
     }
     traceDraw(gDrawPhaseTimings.frags, []() { drawFrags(); });
-    traceDraw(gDrawPhaseTimings.blend, []() { saveTrailLayer(); markPlayfieldDirty(); });
+    traceDraw(gDrawPhaseTimings.trail, []() { saveTrailLayer(); markPlayfieldDirty(); });
     // Draw forground.
     traceDraw(gDrawPhaseTimings.shots, []() { drawShots(); });
     traceDraw(gDrawPhaseTimings.ship, []() { drawShip(); });
@@ -1006,21 +848,17 @@ static int gameTicksDue()
 }
 static uint32_t gFpsTimes100 = 0;
 static uint32_t gLastDisplayedFpsTimes100 = 0xFFFFFFFFu;
-static uint32_t gLastSerialFpsLogMs = 0;
 static uint32_t gFpsWindowStartMs = 0;
 static uint32_t gRenderedFramesInWindow = 0;
 static bool gFpsWindowInitialized = false;
-static uint32_t gSyncCount = 0;
 
 struct PerfTraceWindow {
   uint64_t totalUs;
   uint64_t moveUs;
-  uint64_t smokeUs;
   uint64_t drawUs;
   uint64_t flipUs;
   uint64_t syncUs;
   uint64_t vdpPanelUploadUs;
-  uint64_t vdpPlayfieldUploadUs;
   uint64_t vdpFlipPresentUs;
   uint64_t vdpHwLineUs;
   uint64_t vdpPanelUploadBytes;
@@ -1051,7 +889,6 @@ struct PerfTraceWindow {
 };
 
 static PerfTraceWindow gPerfTraceWindow{};
-static constexpr uint32_t kPerfTraceWindowFrames = 60u;
 static constexpr uint32_t kTargetFps = 60u / kTicksPerFrame;
 static constexpr uint32_t kTargetFrameBudgetUs = 1000000u / kTargetFps;
 
@@ -1087,6 +924,11 @@ static void drawFpsCounter()
 
 static void drawMemStats()
 {
+  // GetFreeSpace() walks every heap block: refresh twice a second, not every frame.
+  static uint8_t sFramesSinceRefresh = 30;
+  if (++sFramesSinceRefresh < 30)
+    return;
+  sFramesSinceRefresh = 0;
   setDebugHudColorRed();
 #if NOIZ2SA_SHOW_FREE_HWRAM
   const uint32_t hwFree = (uint32_t)SRL::Memory::HighWorkRam::GetFreeSpace();
@@ -1143,20 +985,6 @@ static void drawPoolStats()
 #endif
 }
 
-static void logFpsToSerialIfDue()
-{
-#if HW_DEBUG
-  const uint32_t nowMs = SDL_GetTicks();
-  if (nowMs - gLastSerialFpsLogMs < 1000u)
-    return;
-
-  gLastSerialFpsLogMs = nowMs;
-  const int32_t fpsWhole = (int32_t)(gFpsTimes100 / 100u);
-  const int32_t fpsFrac = (int32_t)(gFpsTimes100 % 100u);
-  SRL::Logger::LogInfo("[FPS] %d.%02d", (int)fpsWhole, (int)fpsFrac);
-#endif
-}
-
 static uint32_t maxU32(uint32_t a, uint32_t b)
 {
   return (a > b) ? a : b;
@@ -1164,20 +992,18 @@ static uint32_t maxU32(uint32_t a, uint32_t b)
 
 static void logPerfTraceWindowAndReset()
 {
-#if HW_DEBUG
+#if HW_DEBUG || NOIZ2SA_LOG_TO_DEV_CART
   if (gPerfTraceWindow.loopCount == 0u)
     return;
 
   const uint32_t loops = gPerfTraceWindow.loopCount;
   const uint32_t avgTotalUs = (uint32_t)(gPerfTraceWindow.totalUs / loops);
   const uint32_t avgMoveUs = (uint32_t)(gPerfTraceWindow.moveUs / loops);
-  const uint32_t avgSmokeUs = (uint32_t)(gPerfTraceWindow.smokeUs / loops);
   const uint32_t avgDrawUs = (uint32_t)(gPerfTraceWindow.drawUs / loops);
   const uint32_t avgFlipUs = (uint32_t)(gPerfTraceWindow.flipUs / loops);
   const uint32_t avgSyncUs = (uint32_t)(gPerfTraceWindow.syncUs / loops);
-  const uint32_t avgRenderUs = avgSmokeUs + avgDrawUs + avgFlipUs;
+  const uint32_t avgRenderUs = avgDrawUs + avgFlipUs;
   const uint32_t avgVdpPanelUploadUs = (uint32_t)(gPerfTraceWindow.vdpPanelUploadUs / loops);
-  const uint32_t avgVdpPlayfieldUploadUs = (uint32_t)(gPerfTraceWindow.vdpPlayfieldUploadUs / loops);
   const uint32_t avgVdpFlipPresentUs = (uint32_t)(gPerfTraceWindow.vdpFlipPresentUs / loops);
   const uint32_t avgVdpHwLineUs = (uint32_t)(gPerfTraceWindow.vdpHwLineUs / loops);
   const uint32_t avgVdpPanelUploadBytes = (uint32_t)(gPerfTraceWindow.vdpPanelUploadBytes / loops);
@@ -1188,13 +1014,9 @@ static void logPerfTraceWindowAndReset()
   const uint32_t avgCulledBullets = (uint32_t)(gPerfTraceWindow.culledBulletTotal / loops);
   const uint32_t avgFoeBudget = (uint32_t)(gPerfTraceWindow.foeBudgetTotal / loops);
   const uint32_t avgNonBulletFoeCount = (uint32_t)(gPerfTraceWindow.nonBulletFoeTotal / loops);
-  const uint32_t cullPct = (avgDrawnBullets + avgCulledBullets > 0u) ?
-      (avgCulledBullets * 100u) / (avgDrawnBullets + avgCulledBullets) : 0u;
   const uint32_t budgetUsePct = (avgTotalUs * 100u) / kTargetFrameBudgetUs;
   const uint32_t overBudgetPct = (gPerfTraceWindow.overBudgetCount * 100u) / loops;
   const uint32_t overDoubleBudgetPct = (gPerfTraceWindow.overDoubleBudgetCount * 100u) / loops;
-  const uint32_t headroomUs = (avgTotalUs >= kTargetFrameBudgetUs) ?
-      (avgTotalUs - kTargetFrameBudgetUs) : (kTargetFrameBudgetUs - avgTotalUs);
 
   // Approximate move-phase hotspot by total cost over the profiling window.
   uint32_t hotspotUs = gMovePhaseTimings.background;
@@ -1214,14 +1036,14 @@ static void logPerfTraceWindowAndReset()
   const uint32_t avgHotspotUs = hotspotUs / moveFrames;
 
   // Approximate draw-phase hotspot by total cost over the profiling window.
-  uint32_t drawHotspotUs = gDrawPhaseTimings.memset;
-  const char *drawHotspotName = "clearBuf";
+  uint32_t drawHotspotUs = gDrawPhaseTimings.waitPrep;
+  const char *drawHotspotName = "waitPrep";
   if (gDrawPhaseTimings.background > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.background; drawHotspotName = "drawBackground"; }
   if (gDrawPhaseTimings.bonuses > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.bonuses; drawHotspotName = "drawBonuses"; }
   if (gDrawPhaseTimings.foes > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.foes; drawHotspotName = "drawFoes"; }
   if (gDrawPhaseTimings.bulletsWake > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.bulletsWake; drawHotspotName = "drawBulletsWake"; }
   if (gDrawPhaseTimings.frags > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.frags; drawHotspotName = "drawFrags"; }
-  if (gDrawPhaseTimings.blend > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.blend; drawHotspotName = "blendScreen"; }
+  if (gDrawPhaseTimings.trail > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.trail; drawHotspotName = "saveTrail"; }
   if (gDrawPhaseTimings.shots > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.shots; drawHotspotName = "drawShots"; }
   if (gDrawPhaseTimings.ship > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.ship; drawHotspotName = "drawShip"; }
   if (gDrawPhaseTimings.bullets > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.bullets; drawHotspotName = "drawBullets"; }
@@ -1236,31 +1058,17 @@ static void logPerfTraceWindowAndReset()
   const uint32_t drawFrames = maxU32(gDrawPhaseFrameCount, 1u);
   const uint32_t avgDrawHotspotUs = drawHotspotUs / drawFrames;
 
-  uint32_t bottleneckUs = avgMoveUs;
-  const char* bottleneckName = "move";
-  if (avgRenderUs > bottleneckUs)
-  {
-    bottleneckUs = avgRenderUs;
-    bottleneckName = "render";
-  }
-  if (avgSyncUs > bottleneckUs)
-  {
-    bottleneckUs = avgSyncUs;
-    bottleneckName = "sync";
-  }
 
-    const uint32_t avgSmk = (uint32_t)(gPerfTraceWindow.smokeUs / loops);
     const uint32_t avgDrawUs2 = (uint32_t)(gPerfTraceWindow.drawUs / loops);
     const uint32_t avgFlipUs2 = (uint32_t)(gPerfTraceWindow.flipUs / loops);
     SRL::Logger::LogInfo(
-      "[PERF] fps=%u.%02u target=%u avg(total=%u move=%u rend=%u smoke=%u sync=%u draw=%u flip=%u)",
+      "[PERF] fps=%u.%02u target=%u avg(total=%u move=%u rend=%u sync=%u draw=%u flip=%u)",
       (unsigned int)(gFpsTimes100 / 100u),
       (unsigned int)(gFpsTimes100 % 100u),
       (unsigned int)kTargetFps,
       (unsigned int)avgTotalUs,
       (unsigned int)avgMoveUs,
       (unsigned int)avgRenderUs,
-      (unsigned int)avgSmk,
       (unsigned int)avgSyncUs,
       (unsigned int)avgDrawUs2,
       (unsigned int)avgFlipUs2);
@@ -1289,16 +1097,18 @@ static void logPerfTraceWindowAndReset()
       (unsigned int)gMovePhaseFrameCount);
 
     SRL::Logger::LogInfo(
-      "[PERF_DRAW] hotspot=%s avg_us=%u clr=%u bg=%u bon=%u foes=%u frags=%u wake=%u blend=%u shots=%u ship=%u bullets=%u score=%u title=%u tmenu=%u",
+      "[PERF_DRAW] hotspot=%s avg_us=%u wait=%u bg=%u bon=%u foes=%u frags=%u wake=%u",
       drawHotspotName,
       (unsigned int)avgDrawHotspotUs,
-      (unsigned int)(gDrawPhaseTimings.memset / drawFrames),
+      (unsigned int)(gDrawPhaseTimings.waitPrep / drawFrames),
       (unsigned int)(gDrawPhaseTimings.background / drawFrames),
       (unsigned int)(gDrawPhaseTimings.bonuses / drawFrames),
       (unsigned int)(gDrawPhaseTimings.foes / drawFrames),
       (unsigned int)(gDrawPhaseTimings.frags / drawFrames),
-      (unsigned int)(gDrawPhaseTimings.bulletsWake / drawFrames),
-      (unsigned int)(gDrawPhaseTimings.blend / drawFrames),
+      (unsigned int)(gDrawPhaseTimings.bulletsWake / drawFrames));
+    SRL::Logger::LogInfo(
+      "[PERF_DRAW] trail=%u shots=%u ship=%u bullets=%u score=%u title=%u tmenu=%u",
+      (unsigned int)(gDrawPhaseTimings.trail / drawFrames),
       (unsigned int)(gDrawPhaseTimings.shots / drawFrames),
       (unsigned int)(gDrawPhaseTimings.ship / drawFrames),
       (unsigned int)(gDrawPhaseTimings.bullets / drawFrames),
@@ -1307,8 +1117,7 @@ static void logPerfTraceWindowAndReset()
       (unsigned int)(gDrawPhaseTimings.titleMenu / drawFrames));
 
     SRL::Logger::LogInfo(
-      "[PERF_VDP] up_pf=%uus(%uB) up_pan=%uus(%uB) flip=%u hwline=%u",
-      (unsigned int)avgVdpPlayfieldUploadUs,
+      "[PERF_VDP] pf_dma=%uB up_pan=%uus(%uB) flip=%u hwline=%u",
       (unsigned int)avgVdpPlayfieldUploadBytes,
       (unsigned int)avgVdpPanelUploadUs,
       (unsigned int)avgVdpPanelUploadBytes,
@@ -1316,72 +1125,32 @@ static void logPerfTraceWindowAndReset()
       (unsigned int)avgVdpHwLineUs);
 
     SRL::Logger::LogInfo(
-      "[PERF_DRAW2] vdp1_upload=%uus vdp1_draw=%uus vdp1_lines_peak=%u vdp1_polys_peak=%u vdp1_fail=%u",
+      "[PERF_DRAW2] vdp1_upload=%uus vdp1_draw=%uus vdp1_lines_peak=%u vdp1_polys_peak=%u",
       (unsigned int)(gPerfTraceWindow.vdp1BlitUploadUs / loops),
       (unsigned int)(gPerfTraceWindow.vdp1BlitDrawUs / loops),
       (unsigned int)gPerfTraceWindow.peakLineCommands,
-      (unsigned int)gPerfTraceWindow.peakPolygonsSubmitted,
-      (unsigned int)gPerfTraceWindow.vdp1SubmitFailures);
+      (unsigned int)gPerfTraceWindow.peakPolygonsSubmitted);
+    if (gPerfTraceWindow.vdp1SubmitFailures != 0u)
+    {
+      SRL::Logger::LogWarning("[PERF_DRAW2] %u VDP1 draw calls failed",
+                              (unsigned int)gPerfTraceWindow.vdp1SubmitFailures);
+    }
 
+    // avg/peak; nb = enemies that aren't bullets. Fits SRL_DEBUG_MAX_LOG_LENGTH (120).
     SRL::Logger::LogInfo(
-      "[PERF_FOE] avg_entities=%u peak=%u avg_bullets=%u peak=%u budget=%u",
+      "[PERF_FOE] foes=%u/%u bullets=%u/%u nb=%u/%u boss=%u capped=%lu budget=%u drawn=%u culled=%u",
       (unsigned int)avgFoeCount,
       (unsigned int)gPerfTraceWindow.peakFoeCount,
       (unsigned int)avgBulletCount,
       (unsigned int)gPerfTraceWindow.peakBulletCount,
-      (unsigned int)avgFoeBudget);
-
-    // Separate line: appending these to [PERF_FOE] above overflowed
-    // SRL_DEBUG_MAX_LOG_LENGTH=120 (silently truncated mid-field).
-    SRL::Logger::LogInfo(
-      "[PERF_FOE2] nb_avg=%u nb_peak=%u boss_peak=%u capped=%lu",
       (unsigned int)avgNonBulletFoeCount,
       (unsigned int)gPerfTraceWindow.peakNonBulletFoeCount,
       (unsigned int)gPerfTraceWindow.peakBossTypeFoeCount,
-      getFoeSpawnCappedCount());
-
-    SRL::Logger::LogInfo(
-      "[BML-POOL-STAT] states=%lu na4=%lu na8=%lu na12=%lu na16=%lu na20=%lu na24=%lu na28=%lu na32=%lu pa4=%lu pa8=%lu pa12=%lu pa16=%lu pa20=%lu pa24=%lu pa28=%lu pa32=%lu",
-      (unsigned long)getBulletMlStateCachedCount(),
-      (unsigned long)getBulletMlStateNodeArrayCachedCount(4),
-      (unsigned long)getBulletMlStateNodeArrayCachedCount(8),
-      (unsigned long)getBulletMlStateNodeArrayCachedCount(12),
-      (unsigned long)getBulletMlStateNodeArrayCachedCount(16),
-      (unsigned long)getBulletMlStateNodeArrayCachedCount(20),
-      (unsigned long)getBulletMlStateNodeArrayCachedCount(24),
-      (unsigned long)getBulletMlStateNodeArrayCachedCount(28),
-      (unsigned long)getBulletMlStateNodeArrayCachedCount(32),
-      (unsigned long)getBulletMlStateParameterArrayCachedCount(4),
-      (unsigned long)getBulletMlStateParameterArrayCachedCount(8),
-      (unsigned long)getBulletMlStateParameterArrayCachedCount(12),
-      (unsigned long)getBulletMlStateParameterArrayCachedCount(16),
-      (unsigned long)getBulletMlStateParameterArrayCachedCount(20),
-      (unsigned long)getBulletMlStateParameterArrayCachedCount(24),
-      (unsigned long)getBulletMlStateParameterArrayCachedCount(28),
-      (unsigned long)getBulletMlStateParameterArrayCachedCount(32));
-
-    SRL::Logger::LogInfo(
-      "[PERF_CULL] drawn=%u culled=%u cull_pct=%u%%",
+      getFoeSpawnCappedCount(),
+      (unsigned int)avgFoeBudget,
       (unsigned int)avgDrawnBullets,
-      (unsigned int)avgCulledBullets,
-      (unsigned int)cullPct);
+      (unsigned int)avgCulledBullets);
 
-  if (avgTotalUs > kTargetFrameBudgetUs)
-  {
-    SRL::Logger::LogInfo(
-        "[PERF_HINT] bottleneck=%s avg_us=%u need_reduction_us=%u for %uFPS",
-        bottleneckName,
-        (unsigned int)bottleneckUs,
-        (unsigned int)headroomUs,
-        (unsigned int)kTargetFps);
-  }
-  else
-  {
-    SRL::Logger::LogInfo(
-        "[PERF_HINT] target met: spare_budget_us=%u vs %uFPS",
-        (unsigned int)headroomUs,
-        (unsigned int)kTargetFps);
-  }
 #endif
 
   gPerfTraceWindow = PerfTraceWindow{};
@@ -1391,60 +1160,64 @@ static void logPerfTraceWindowAndReset()
   gDrawPhaseFrameCount = 0;
 }
 
+#if HW_DEBUG || NOIZ2SA_LOG_TO_DEV_CART
+/** @brief Once a second: the heartbeat lines, then the [PERF] report of the frames since the
+ *  last heartbeat (its averages and worst cases cover exactly that second). */
+static void logHeartbeatIfDue()
+{
+  static uint32_t sLastHeartbeatMs = 0;
+  const uint32_t nowMs = SDL_GetTicks();
+  if (sLastHeartbeatMs != 0 && (nowMs - sLastHeartbeatMs) < 1000u)
+    return;
+  sLastHeartbeatMs = nowMs;
+  SRL::Logger::LogInfo("[HEARTBEAT] ms=%lu tick=%lu status=%d fps=%u.%02u loops=%lu",
+                       (unsigned long)nowMs,
+                       (unsigned long)tick,
+                       status,
+                       (unsigned)(gFpsTimes100 / 100u),
+                       (unsigned)(gFpsTimes100 % 100u),
+                       (unsigned long)gPerfTraceWindow.loopCount);
+  logPerfTraceWindowAndReset();
+}
+#endif
+
 int main()
 {
   SRL::Logger::LogInfo("[MAIN] Noiz2sa startup (v%d)", VERSION_NUM);
-  SRL::Logger::LogInfo("[MAIN_TRACE] main() entered");
 
   int done = 0;
   int i;
   SDL_Event event;
 
   // The back colour shows behind the loading screen, then at the screen edges.
-  SRL::Logger::LogInfo("[MAIN_TRACE] before SRL::Core::Initialize");
   SRL::Core::Initialize(SRL::Types::HighColor(NOIZ2SA_POST_LOAD_BG_R, NOIZ2SA_POST_LOAD_BG_G, NOIZ2SA_POST_LOAD_BG_B));
   SRL::Core::OnVblank += countVblank;
-  SRL::Logger::LogInfo("[MAIN_TRACE] after SRL::Core::Initialize");
 
-  SRL::Logger::LogInfo("[MAIN_TRACE] step: initGameConfig begin");
   updateLoadingProgress("Initializing game config", 0);
   initGameConfig();
-  SRL::Logger::LogInfo("[MAIN_TRACE] step: initGameConfig end");
 
-  SRL::Logger::LogInfo("[MAIN_TRACE] step: initSDL begin");
   updateLoadingProgress("Initializing screen", LOAD_SPRITES);
   // SRL::Core::Synchronize() deadlocks in Mednafen after initSDL() reconfigures
   // VDP2 layers (NBG1 scroll enable / VRAM cycle pattern changes).  Disable the
   // per-frame sync inside LoadingScreen::Render() for the VDP-heavy loading phase;
   // debug text still appears via natural VBLank refresh.
   g_loadingScreen.SetSyncEnabled(false);
-  SRL::Logger::LogInfo("[MAIN_TRACE] initSDL: sync disabled for loading phase");
   initSDL();
-  SRL::Logger::LogInfo("[MAIN_TRACE] step: initSDL end");
   startLoadingAnimation(); // on the slave, until the title or game takes over
 
-  SRL::Logger::LogInfo("[MAIN_TRACE] sound-branch decision noSound=%d", noSound);
   if (!noSound)
   {
-    SRL::Logger::LogInfo("[MAIN_TRACE] step: initSound begin");
-    SRL::Logger::LogInfo("[MAIN_TRACE] step: initSound loading-progress begin");
     updateLoadingProgress("Initializing sound", LOAD_SOUND);
-    SRL::Logger::LogInfo("[MAIN_TRACE] step: initSound loading-progress end");
     initSound();
     loadSounds();
-    SRL::Logger::LogInfo("[MAIN_TRACE] step: initSound end");
   }
   else
   {
     SRL::Logger::LogInfo("[MAIN] Sound disabled");
-    SRL::Logger::LogInfo("[MAIN_TRACE] step: sound-disabled loading-progress begin");
     updateLoadingProgress("Sound disabled", LOAD_SOUND);
-    SRL::Logger::LogInfo("[MAIN_TRACE] step: sound-disabled loading-progress end");
   }
 
-  SRL::Logger::LogInfo("[MAIN_TRACE] step: initFirst begin");
   initFirst();
-  SRL::Logger::LogInfo("[MAIN_TRACE] step: initFirst end");
 
   // Allocate the foe[] pool from LWRAM once, before the first initFoes()
   // call (from initTitle()/initGame()). See allocateFoePool()'s comment in
@@ -1459,24 +1232,9 @@ int main()
   // Pre-allocate FoeCommand pool after startup initialization has configured
   // memory systems and loaded startup assets. Doing this too early allows
   // later init paths to stomp the free-list metadata.
-  SRL::Logger::LogInfo("[MAIN_TRACE] before preallocateFoeCommandPool(256)");
   preallocateFoeCommandPool(256);
-  SRL::Logger::LogInfo("[MAIN_TRACE] after preallocateFoeCommandPool(256)");
 
-  // Initialise the BulletMLRunnerImpl task-buffer slab pool.
-  // One contiguous LWRAM allocation (size logged below) serves all task
-  // buffers for the entire session — no per-buffer lwnew/delete, zero
-  // LWRAM fragmentation across clearFoes() recovery cycles.
-  {
-    const bool poolOk = BulletMLRunnerImpl::InitTaskPool();
-    SRL::Logger::LogInfo("[TASK_POOL] init %s free_slots=%u lwfree=%lu",
-                         poolOk ? "OK" : "FAILED",
-                         (unsigned)BulletMLRunnerImpl::GetTaskPoolFreeSlots(),
-                         (unsigned long)SRL::Memory::LowWorkRam::GetFreeSpace());
-    if (!poolOk) {
-      SRL::Logger::LogWarning("[TASK_POOL] pool FAILED - task bufs fall back to per-alloc lwnew");
-    }
-  }
+  BulletMLRunnerImpl::InitTaskPool(); // logs [BML-POOL] ready, or FAILED
 
   // Pre-warm the single-slot growth cache used when a runner needs more than
   // TaskBufferPool::kSlotCapacity concurrent tasks. Under the startup-only
@@ -1570,7 +1328,6 @@ int main()
     SRL::Logger::LogWarning("[HW_DEBUG] Requested stage %d is not endless; forcing stage %d", HW_DEBUG_ENDLESS_STAGE, hwDebugStage);
   }
   SRL::Logger::LogInfo("[HW_DEBUG] Skipping title/menu and booting directly into endless stage %d", hwDebugStage);
-  SRL::Logger::LogInfo("[HW_DEBUG] Entering initGame() for stage %d", hwDebugStage);
   initGame(hwDebugStage);
   SRL::Logger::LogInfo("[HW_DEBUG] initGame() returned for stage %d", hwDebugStage);
 #elif NOIZ2SA_AUTOSTART_STAGE >= 0
@@ -1584,19 +1341,7 @@ int main()
   initTitle();
 #endif
 
-  SRL::Logger::LogInfo("[MAIN_TRACE] step: initGamepad begin");
-  const bool gamepadReady = initGamepad();
-  SRL::Logger::LogInfo("[MAIN_TRACE] step: initGamepad end ready=%d", gamepadReady ? 1 : 0);
-  if (gamepadReady) {
-    SRL::Logger::LogInfo("[MAIN] Gamepad initialized");
-  } else {
-    // Non-fatal by design (SRL::Logger::LogFatal here would halt automated/
-    // headless test campaigns that boot without a controller attached);
-    // every gamepad-> use site already null/IsConnected()-checks. Still
-    // surface this loudly since a player with no working controller
-    // otherwise gets no feedback beyond a log line.
-    SRL::Logger::LogWarning("[MAIN] Gamepad NOT available; continuing with no controller input");
-  }
+  initGamepad(); // not fatal: test rigs boot without a pad, and every use checks it
 
   SRL::Logger::LogInfo("[MAIN] Main game loop starting");
 
@@ -1604,13 +1349,9 @@ int main()
   gFpsWindowStartMs = SDL_GetTicks();
   gRenderedFramesInWindow = 0;
   gFpsWindowInitialized = true;
-  gSyncCount = 0;
 
   while (!done)
   {
-#if HW_DEBUG || NOIZ2SA_LOG_TO_DEV_CART
-    static uint32_t sPhaseTraceCounter = 0u;
-#endif
     // Start toggles pause (WasPressed() is true only on the frame the button goes down).
     // Not polled in HW_DEBUG soak builds.
 #if !HW_DEBUG
@@ -1619,12 +1360,10 @@ int main()
       if (status == IN_GAME)
       {
         status = PAUSE;
-        SRL::Logger::LogDebug("[INPUT] START pressed - Game paused (frame: %d)", tick);
       }
       else if (status == PAUSE)
       {
         status = IN_GAME;
-        SRL::Logger::LogDebug("[INPUT] START pressed - Game resumed (frame: %d)", tick);
       }
     }
     // X / Y: sound-effect volume down / up. Z: colour theme. C: outline-only background. Any screen.
@@ -1637,68 +1376,8 @@ int main()
     }
 #endif
 
-    // Adaptive foe update budget controller.
-    // Tightens the per-tick foe update cap when the previous frame was over-budget,
-    // relaxes it when we have headroom. The round-robin cursor in moveFoes() ensures
-    // every foe is visited across consecutive frames even when the budget clips one tick.
-#if HW_DEBUG
-    {
-      static uint32_t sLastFrameTotalUs = 0u;
-      static int sAdaptiveFoeBudget = 0; // 0 = uncapped
-      // Track per-frame instantaneous timing (delta from previous loop iteration),
-      // not the windowed average. This gives 1-frame reaction instead of 60-frame lag.
-      static uint64_t sPrevWindowTotalUs = 0u;
-      static uint32_t sPrevWindowLoopCount = 0u;
-      const int kFoeBudgetMin  = NOIZ2SA_FOE_UPDATE_BUDGET / 2;
-      const int kBudgetTightenStep = 8;
-      const int kBudgetRelaxStep   = 4;
-
-      if (status == IN_GAME || status == GAMEOVER || status == PAUSE)
-      {
-        if (sLastFrameTotalUs > kTargetFrameBudgetUs)
-        {
-          if (sAdaptiveFoeBudget == 0)
-            sAdaptiveFoeBudget = kFoeBudgetMin; // jump directly to floor on first overrun
-          else
-            sAdaptiveFoeBudget -= kBudgetTightenStep;
-          if (sAdaptiveFoeBudget < kFoeBudgetMin)
-            sAdaptiveFoeBudget = kFoeBudgetMin;
-        }
-        else if (sAdaptiveFoeBudget > 0)
-        {
-          sAdaptiveFoeBudget += kBudgetRelaxStep;
-          if (sAdaptiveFoeBudget >= NOIZ2SA_FOE_UPDATE_BUDGET)
-            sAdaptiveFoeBudget = 0; // back to uncapped
-        }
-        setFoeBudgetLimit(sAdaptiveFoeBudget);
-      }
-      else
-      {
-        setFoeBudgetLimit(0);
-        sAdaptiveFoeBudget = 0;
-      }
-      // Compute instantaneous per-frame time (delta between consecutive readings).
-      // gPerfTraceWindow is updated at end of loop body, so this gives the
-      // PREVIOUS frame's actual total — reacts in 1 frame instead of ~60.
-      {
-        uint32_t curCount = gPerfTraceWindow.loopCount;
-        uint64_t curTotal = gPerfTraceWindow.totalUs;
-        uint32_t deltaCount = curCount - sPrevWindowLoopCount;
-        if (deltaCount > 0u)
-        {
-          sLastFrameTotalUs = (uint32_t)((curTotal - sPrevWindowTotalUs) / deltaCount);
-        }
-        sPrevWindowTotalUs   = curTotal;
-        sPrevWindowLoopCount = curCount;
-      }
-    }
-#endif
-
     // Process game logic for calculated frames
     uint32_t phaseStartUs = SDL_GetProfileMicros();
-  #if HW_DEBUG || NOIZ2SA_LOG_TO_DEV_CART
-    setDiagPhase(1u); // move/update phase
-  #endif
     for (int ticksDue = gameTicksDue(); ticksDue > 0; ticksDue--)
     {
       move();
@@ -1706,18 +1385,10 @@ int main()
     }
     uint32_t timeMoveUs = SDL_GetProfileMicros() - phaseStartUs;
 
-    uint32_t timeSmokeUs = 0;
     uint32_t timeDrawUs = 0;
     uint32_t timeFlipUs = 0;
     ScreenVdpPerfStats frameVdpStats{};
     {
-    #if HW_DEBUG || NOIZ2SA_LOG_TO_DEV_CART
-      setDiagPhase(2u); // render phase
-    #endif
-      phaseStartUs = SDL_GetProfileMicros();
-      smokeScreen();
-      timeSmokeUs = SDL_GetProfileMicros() - phaseStartUs;
-
       phaseStartUs = SDL_GetProfileMicros();
       draw();
       timeDrawUs = SDL_GetProfileMicros() - phaseStartUs;
@@ -1759,7 +1430,6 @@ int main()
 #if NOIZ2SA_SHOW_MEMORY_POOLS
   drawPoolStats();
 #endif
-      logFpsToSerialIfDue();
     }
 
     phaseStartUs = SDL_GetProfileMicros();
@@ -1771,269 +1441,26 @@ int main()
   #else
     // SGL holds each frame to at least SRL_FRAMERATE vblanks; gameTicksDue() keeps game speed.
     {
-    #if HW_DEBUG || NOIZ2SA_LOG_TO_DEV_CART
-      setDiagPhase(3u); // pre-sync wait
-    #if NOIZ2SA_LOG_TO_DEV_CART && !HW_DEBUG
-      if ((sPhaseTraceCounter % 120u) == 0u)
-      {
-        SRL::Logger::LogInfo("[PHASE] pre-sync tick=%lu status=%d phase=%u",
-                 (unsigned long)tick,
-                 status,
-                 (unsigned)gDiagPhaseTag);
-      }
-    #endif
-    #endif
       synchronizeFrame();
       startPlayfieldPrep(); // after the sync: slSynch() waits for queued slave work
       checkRuntimeAllocs();
-      gSyncCount++;
-    #if HW_DEBUG || NOIZ2SA_LOG_TO_DEV_CART
-      setDiagPhase(4u); // post-sync
-    #if NOIZ2SA_LOG_TO_DEV_CART && !HW_DEBUG
-      if ((sPhaseTraceCounter % 120u) == 0u)
-      {
-        SRL::Logger::LogInfo("[PHASE] post-sync tick=%lu status=%d phase=%u",
-                 (unsigned long)tick,
-                 status,
-                 (unsigned)gDiagPhaseTag);
-      }
-    #endif
-    #endif
       soundTick(); // Pump M68K driver every frame
     }
   #endif
     uint32_t timeSyncUs = SDL_GetProfileMicros() - phaseStartUs;
 
 #if HW_DEBUG || NOIZ2SA_LOG_TO_DEV_CART
-    {
-      static uint32_t sLastHeartbeatMs = 0;
-      const uint32_t hbNowMs = SDL_GetTicks();
-#if NOIZ2SA_LOG_TO_DEV_CART && !HW_DEBUG
-  const uint32_t heartbeatIntervalMs = 250u;
-#else
-  const uint32_t heartbeatIntervalMs = 1000u;
-#endif
-  if (sLastHeartbeatMs == 0 || (hbNowMs - sLastHeartbeatMs) >= heartbeatIntervalMs)
-      {
-        sLastHeartbeatMs = hbNowMs;
-        const uint32_t loops = maxU32(gPerfTraceWindow.loopCount, 1u);
-        const uint32_t moveFrames = maxU32(gMovePhaseFrameCount, 1u);
-        const uint32_t drawFrames = maxU32(gDrawPhaseFrameCount, 1u);
-        const uint32_t avgTotalUs = (uint32_t)(gPerfTraceWindow.totalUs / loops);
-        const uint32_t avgMoveUs = (uint32_t)(gPerfTraceWindow.moveUs / loops);
-        const uint32_t avgDrawUs = (uint32_t)((gPerfTraceWindow.drawUs + gPerfTraceWindow.smokeUs + gPerfTraceWindow.flipUs) / loops);
-        const uint32_t avgSyncUs = (uint32_t)(gPerfTraceWindow.syncUs / loops);
-        const uint32_t avgBulletCount = (uint32_t)(gPerfTraceWindow.bulletTotalCount / loops);
-        const uint32_t avgFoeCount = (uint32_t)(gPerfTraceWindow.foeTotalCount / loops);
-        const uint32_t avgFoeBudget = (uint32_t)(gPerfTraceWindow.foeBudgetTotal / loops);
-        uint32_t moveHotspotUs = gMovePhaseTimings.background;
-        const char* moveHotspotName = "moveBackground";
-        if (gMovePhaseTimings.addBullets > moveHotspotUs) { moveHotspotUs = gMovePhaseTimings.addBullets; moveHotspotName = "addBullets"; }
-        if (gMovePhaseTimings.shots > moveHotspotUs) { moveHotspotUs = gMovePhaseTimings.shots; moveHotspotName = "moveShots"; }
-        if (gMovePhaseTimings.ship > moveHotspotUs) { moveHotspotUs = gMovePhaseTimings.ship; moveHotspotName = "moveShip"; }
-        if (gMovePhaseTimings.foes > moveHotspotUs) { moveHotspotUs = gMovePhaseTimings.foes; moveHotspotName = "moveFoes"; }
-        if (gMovePhaseTimings.frags > moveHotspotUs) { moveHotspotUs = gMovePhaseTimings.frags; moveHotspotName = "moveFrags"; }
-        if (gMovePhaseTimings.bonuses > moveHotspotUs) { moveHotspotUs = gMovePhaseTimings.bonuses; moveHotspotName = "moveBonuses"; }
-        if (gMovePhaseTimings.titleMenu > moveHotspotUs) { moveHotspotUs = gMovePhaseTimings.titleMenu; moveHotspotName = "moveTitleMenu"; }
-        if (gMovePhaseTimings.gameOver > moveHotspotUs) { moveHotspotUs = gMovePhaseTimings.gameOver; moveHotspotName = "moveGameover"; }
-        if (gMovePhaseTimings.stageClear > moveHotspotUs) { moveHotspotUs = gMovePhaseTimings.stageClear; moveHotspotName = "moveStageClear"; }
-        if (gMovePhaseTimings.pause > moveHotspotUs) { moveHotspotUs = gMovePhaseTimings.pause; moveHotspotName = "movePause"; }
-        uint32_t drawHotspotUs = gDrawPhaseTimings.memset;
-        const char* drawHotspotName = "clearBuf";
-        if (gDrawPhaseTimings.background > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.background; drawHotspotName = "drawBackground"; }
-        if (gDrawPhaseTimings.bonuses > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.bonuses; drawHotspotName = "drawBonuses"; }
-        if (gDrawPhaseTimings.foes > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.foes; drawHotspotName = "drawFoes"; }
-        if (gDrawPhaseTimings.bulletsWake > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.bulletsWake; drawHotspotName = "drawBulletsWake"; }
-        if (gDrawPhaseTimings.frags > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.frags; drawHotspotName = "drawFrags"; }
-        if (gDrawPhaseTimings.blend > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.blend; drawHotspotName = "blendScreen"; }
-        if (gDrawPhaseTimings.shots > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.shots; drawHotspotName = "drawShots"; }
-        if (gDrawPhaseTimings.ship > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.ship; drawHotspotName = "drawShip"; }
-        if (gDrawPhaseTimings.bullets > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.bullets; drawHotspotName = "drawBullets"; }
-        if (gDrawPhaseTimings.score > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.score; drawHotspotName = "drawScore"; }
-        if (gDrawPhaseTimings.clearRPanel > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.clearRPanel; drawHotspotName = "clearRPanel"; }
-        if (gDrawPhaseTimings.title > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.title; drawHotspotName = "drawTitle"; }
-        if (gDrawPhaseTimings.titleMenu > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.titleMenu; drawHotspotName = "drawTitleMenu"; }
-        if (gDrawPhaseTimings.gameover > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.gameover; drawHotspotName = "drawGameover"; }
-        if (gDrawPhaseTimings.stageClear > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.stageClear; drawHotspotName = "drawStageClear"; }
-        if (gDrawPhaseTimings.pause > drawHotspotUs) { drawHotspotUs = gDrawPhaseTimings.pause; drawHotspotName = "drawPause"; }
-#if HW_DEBUG
-        SRL::Logger::LogInfo(
-          "[HEARTBEAT] ms=%lu tick=%lu status=%d fps=%u.%02u loops=%lu phase=%u trace=%lu sync=%lu bml=%u/%u hot=%s:%u/%s:%u perf(total=%u move=%u draw=%u sync=%u) worst(total=%u move=%u draw=%u sync=%u) entities(avg=%u peak=%u) bullets(avg=%u peak=%u live=%d)",
-          (unsigned long)hbNowMs,
-          (unsigned long)tick,
-          status,
-          (unsigned)(gFpsTimes100 / 100u),
-          (unsigned)(gFpsTimes100 % 100u),
-          (unsigned long)gPerfTraceWindow.loopCount,
-          (unsigned)gDiagPhaseTag,
-          (unsigned long)sPhaseTraceCounter,
-          (unsigned long)gSyncCount,
-          hasBulletMlAllocFailureLatched() ? 1u : 0u,
-          (unsigned)getBulletMlAllocFailureCount(),
-          moveHotspotName,
-          (unsigned)(moveHotspotUs / moveFrames),
-          drawHotspotName,
-          (unsigned)(drawHotspotUs / drawFrames),
-          (unsigned)avgTotalUs,
-          (unsigned)avgMoveUs,
-          (unsigned)avgDrawUs,
-          (unsigned)avgSyncUs,
-          (unsigned)gPerfTraceWindow.worstTotalUs,
-          (unsigned)gPerfTraceWindow.worstMoveUs,
-          (unsigned)gPerfTraceWindow.worstDrawUs,
-          (unsigned)gPerfTraceWindow.worstSyncUs,
-          (unsigned)avgFoeCount,
-          (unsigned)gPerfTraceWindow.peakFoeCount,
-          (unsigned)avgBulletCount,
-          (unsigned)gPerfTraceWindow.peakBulletCount,
-          getLiveProjectileCount());
-        // Separate, short line: SRL_DEBUG_MAX_LOG_LENGTH=120 truncates the
-        // HEARTBEAT line above well before this point (it was already
-        // silently cut off at "hot=..." before this line was added - a
-        // pre-existing condition, not introduced here), so this can't be
-        // appended there. Kept deliberately compact to stay under the limit.
-        SRL::Logger::LogInfo(
-          "[HB2] ms=%lu fps=%u.%02u move=%u nb_peak=%u boss_peak=%u",
-          (unsigned long)hbNowMs,
-          (unsigned)(gFpsTimes100 / 100u),
-          (unsigned)(gFpsTimes100 % 100u),
-          (unsigned)avgMoveUs,
-          (unsigned)gPerfTraceWindow.peakNonBulletFoeCount,
-          (unsigned)gPerfTraceWindow.peakBossTypeFoeCount);
-        static uint32_t sMemLogSampleCounter = 0;
-        const bool emitMemSample = ((sMemLogSampleCounter++ % 10u) == 0u);
-        if (emitMemSample) {
-          SRL::Logger::LogWarning("[MEM] lwfree=%lu", (unsigned long)SRL::Memory::LowWorkRam::GetFreeSpace());
-          const SRL::Memory::Report lwReport = SRL::Memory::LowWorkRam::GetReport();
-          SRL::Logger::LogWarning(
-            "[MEM_ALLOC] free_blocks=%lu used_blocks=%lu headers=%lu free=%lu total=%lu",
-            (unsigned long)lwReport.FreeBlocks,
-            (unsigned long)lwReport.UsedBlocks,
-            (unsigned long)lwReport.AllocationHeaders,
-            (unsigned long)lwReport.FreeSize,
-            (unsigned long)lwReport.TotalSize);
-          std::size_t bmlObjectAllocCalls = 0;
-          std::size_t bmlObjectFreeCalls = 0;
-          std::size_t bmlArrayAllocCalls = 0;
-          std::size_t bmlArrayFreeCalls = 0;
-          std::size_t bmlRunnerObjectAllocCalls = 0;
-          std::size_t bmlRunnerObjectFreeCalls = 0;
-          std::size_t bmlRunnerArrayAllocCalls = 0;
-          std::size_t bmlRunnerArrayFreeCalls = 0;
-          getBulletMlRuntimeObjectCallCounts(bmlObjectAllocCalls, bmlObjectFreeCalls);
-          getBulletMlRuntimeArrayCallCounts(bmlArrayAllocCalls, bmlArrayFreeCalls);
-          getBulletMlRunnerObjectCallCounts(bmlRunnerObjectAllocCalls, bmlRunnerObjectFreeCalls);
-          getBulletMlRunnerArrayCallCounts(bmlRunnerArrayAllocCalls, bmlRunnerArrayFreeCalls);
-          const uint32_t bmlRunnerPoolBytes = BulletMLRunnerImpl::GetTaskPoolReservedBytes();
-          const uint32_t bmlRunnerCacheBytes = BulletMLRunnerImpl::GetTaskBufferCacheBytes();
-          const std::size_t bmlRunnerArrayLiveBytes = getBulletMlRunnerArrayLiveBytes();
-          const std::size_t bmlRunnerDynamicArrayBytes =
-            (bmlRunnerArrayLiveBytes > bmlRunnerPoolBytes)
-              ? (bmlRunnerArrayLiveBytes - bmlRunnerPoolBytes)
-              : 0;
-          SRL::Logger::LogWarning(
-            "[MEM_SRC] bml_live=%lu obj_live=%lu arr_live=%lu obj_calls=%lu/%lu arr_calls=%lu/%lu",
-            (unsigned long)getBulletMlRuntimeLiveBytes(),
-            (unsigned long)getBulletMlRuntimeObjectLiveBytes(),
-            (unsigned long)getBulletMlRuntimeArrayLiveBytes(),
-            (unsigned long)bmlObjectAllocCalls,
-            (unsigned long)bmlObjectFreeCalls,
-            (unsigned long)bmlArrayAllocCalls,
-            (unsigned long)bmlArrayFreeCalls);
-          SRL::Logger::LogWarning(
-            "[MEM_SRC_RUN] bmlr_live=%lu obj_live=%lu arr_live=%lu arr_dyn=%lu pool_resv=%lu pool_free=%u cache=%lu obj_calls=%lu/%lu arr_calls=%lu/%lu",
-            (unsigned long)getBulletMlRunnerLiveBytes(),
-            (unsigned long)getBulletMlRunnerObjectLiveBytes(),
-            (unsigned long)bmlRunnerArrayLiveBytes,
-            (unsigned long)bmlRunnerDynamicArrayBytes,
-            (unsigned long)bmlRunnerPoolBytes,
-            (unsigned)BulletMLRunnerImpl::GetTaskPoolFreeSlots(),
-            (unsigned long)bmlRunnerCacheBytes,
-            (unsigned long)bmlRunnerObjectAllocCalls,
-            (unsigned long)bmlRunnerObjectFreeCalls,
-            (unsigned long)bmlRunnerArrayAllocCalls,
-            (unsigned long)bmlRunnerArrayFreeCalls);
-          SRL::Logger::LogWarning(
-            "[MEM_ENT] foe=%d/%d shot=%d/%d bonus=%d/%d frag=%d/%d cmd_cache=%d live_bullets=%d",
-            getActiveFoeCount(),
-            getFoePoolCapacity(),
-            getActiveShotCount(),
-            getShotPoolCapacity(),
-            getActiveBonusCount(),
-            getBonusPoolCapacity(),
-            getActiveFragCount(),
-            getFragPoolCapacity(),
-            getFoeCommandPoolCachedCount(),
-            getLiveProjectileCount());
-        }
-#else
-        SRL::Logger::LogInfo("[HEARTBEAT] ms=%lu tick=%lu status=%d fps=%u.%02u loops=%lu",
-                             (unsigned long)hbNowMs,
-                             (unsigned long)tick,
-                             status,
-                             (unsigned)(gFpsTimes100 / 100u),
-                             (unsigned)(gFpsTimes100 % 100u),
-                             (unsigned long)gPerfTraceWindow.loopCount);
-        SRL::Logger::LogInfo("[HEARTBEAT-PHASE] phase=%u trace=%lu sync=%lu",
-                             (unsigned)gDiagPhaseTag,
-                             (unsigned long)sPhaseTraceCounter,
-                             (unsigned long)gSyncCount);
-        SRL::Logger::LogInfo("[HEARTBEAT-BML] latch=%u fails=%u",
-                 hasBulletMlAllocFailureLatched() ? 1u : 0u,
-                 (unsigned)getBulletMlAllocFailureCount());
-        SRL::Logger::LogInfo("[HEARTBEAT-HOT] move=%s:%u draw=%s:%u budget=%u",
-           moveHotspotName,
-           (unsigned)(moveHotspotUs / moveFrames),
-           drawHotspotName,
-           (unsigned)(drawHotspotUs / drawFrames),
-           (unsigned)avgFoeBudget);
-        SRL::Logger::LogInfo("[HEARTBEAT-PERF] avg_us(total=%u move=%u draw=%u sync=%u)",
-                 (unsigned)avgTotalUs,
-                 (unsigned)avgMoveUs,
-                 (unsigned)avgDrawUs,
-                 (unsigned)avgSyncUs);
-        SRL::Logger::LogInfo("[HEARTBEAT-PERF] worst_us(total=%u move=%u draw=%u sync=%u)",
-                 (unsigned)gPerfTraceWindow.worstTotalUs,
-                 (unsigned)gPerfTraceWindow.worstMoveUs,
-                 (unsigned)gPerfTraceWindow.worstDrawUs,
-                 (unsigned)gPerfTraceWindow.worstSyncUs);
-        SRL::Logger::LogInfo("[HEARTBEAT-PERF] entities(avg=%u peak=%u) bullets(avg=%u peak=%u live=%d)",
-                 (unsigned)avgFoeCount,
-                 (unsigned)gPerfTraceWindow.peakFoeCount,
-                 (unsigned)avgBulletCount,
-                 (unsigned)gPerfTraceWindow.peakBulletCount,
-                 getLiveProjectileCount());
-        // Mirrors [HB2] in the HW_DEBUG branch above - see that comment for
-        // why this is a separate, deliberately short line.
-        SRL::Logger::LogInfo(
-          "[HB2] ms=%lu fps=%u.%02u move=%u nb_peak=%u boss_peak=%u",
-          (unsigned long)hbNowMs,
-          (unsigned)(gFpsTimes100 / 100u),
-          (unsigned)(gFpsTimes100 % 100u),
-          (unsigned)avgMoveUs,
-          (unsigned)gPerfTraceWindow.peakNonBulletFoeCount,
-          (unsigned)gPerfTraceWindow.peakBossTypeFoeCount);
-        SRL::Logger::LogInfo(
-          "[PERF_FOE2] nb_peak=%u boss_peak=%u capped=%lu",
-          (unsigned)gPerfTraceWindow.peakNonBulletFoeCount,
-          (unsigned)gPerfTraceWindow.peakBossTypeFoeCount,
-          getFoeSpawnCappedCount());
-#endif
-      }
-      sPhaseTraceCounter++;
-    }
+    logHeartbeatIfDue();
 #endif
 
-    const uint32_t totalUs = timeMoveUs + timeSmokeUs + timeDrawUs + timeFlipUs + timeSyncUs;
+    const uint32_t totalUs = timeMoveUs + timeDrawUs + timeFlipUs + timeSyncUs;
 
     gPerfTraceWindow.totalUs += totalUs;
     gPerfTraceWindow.moveUs += timeMoveUs;
-    gPerfTraceWindow.smokeUs += timeSmokeUs;
     gPerfTraceWindow.drawUs += timeDrawUs;
     gPerfTraceWindow.flipUs += timeFlipUs;
     gPerfTraceWindow.syncUs += timeSyncUs;
     gPerfTraceWindow.vdpPanelUploadUs += frameVdpStats.panelUploadUs;
-    gPerfTraceWindow.vdpPlayfieldUploadUs += frameVdpStats.playfieldUploadUs;
     gPerfTraceWindow.vdpFlipPresentUs += frameVdpStats.flipPresentUs;
     gPerfTraceWindow.vdpHwLineUs += frameVdpStats.hwLineUs;
     gPerfTraceWindow.vdpPanelUploadBytes += frameVdpStats.panelUploadBytes;
@@ -2068,17 +1495,8 @@ int main()
     }
     gPerfTraceWindow.worstTotalUs = maxU32(gPerfTraceWindow.worstTotalUs, totalUs);
     gPerfTraceWindow.worstMoveUs = maxU32(gPerfTraceWindow.worstMoveUs, timeMoveUs);
-    gPerfTraceWindow.worstDrawUs = maxU32(gPerfTraceWindow.worstDrawUs, timeDrawUs + timeSmokeUs + timeFlipUs);
+    gPerfTraceWindow.worstDrawUs = maxU32(gPerfTraceWindow.worstDrawUs, timeDrawUs + timeFlipUs);
     gPerfTraceWindow.worstSyncUs = maxU32(gPerfTraceWindow.worstSyncUs, timeSyncUs);
-
-    // Windowed profiling logs for iterative optimization on Saturn HW.
-    static uint32_t frameCount = 0;
-    frameCount++;
-    if ((frameCount % kPerfTraceWindowFrames) == 0)
-    {
-      logPerfTraceWindowAndReset();
-    }
-
 
   }
   quitLast();

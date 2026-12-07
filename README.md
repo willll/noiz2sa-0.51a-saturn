@@ -260,7 +260,6 @@ python3 $SRL/tools/scripts/srl_prof.py BuildDrop/noiz2sa.elf capture.bin --forma
 - `-DSRL_PROFILER_REPORT_FRAMES=0` turns streaming off; read the tables with GDB instead (`DEBUG=ON`, then `srl-prof-dump` from SRL's `tools/scripts/srl_prof.gdb`).
 - Choose which files to time with `-DSRL_PROFILE_SOURCES="src/foe.cc;src/screen.cpp"`. Empty means all game sources, but that costs about 120 KB more HWRAM and doesn't fit beside the game.
 - Cost with the preset: about 108 KB of HWRAM (41 KB of tables plus profiler code compiled into every file) and 32 KB of LWRAM, and every instrumented call gets slower. Use the numbers to compare functions with each other, not as real frame times. Shrink the tables with `-DSRL_CUSTOM_CCFLAGS="-DSRL_PROFILER_MAX_FUNCS=256 -DSRL_PROFILER_MAX_ARCS=512"`.
-- Because of that HWRAM cost, the 150 KB smoke lookup table no longer fits, so this build always draws smoke the fallback way. `smokeScreen()` times from it don't match the real game.
 - Known issue (2026-10-30): under mednafen, streaming reports crash the game about 46 s after boot, inside `SRL::Core::VblankHandling()`. With `-DSRL_PROFILER_REPORT_FRAMES=0` it runs normally. It hasn't been tried on hardware yet.
 
 ## Development Environment
