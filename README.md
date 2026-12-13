@@ -9,6 +9,19 @@ the CD image, `noiz2sa.cue` + `noiz2sa.bin`. Keep both files in the same folder 
 the `.cue` in an emulator or an optical drive emulator, or burn it to a CD-R. Newer
 versions will be on the [releases page](https://github.com/willll/noiz2sa-0.51a-saturn/releases).
 
+## Screenshots
+
+[![Noiz2sa gameplay on Saturn (click for the 40 s video with sound)](doc/media/gameplay.gif)](doc/media/gameplay.mp4)
+
+[Gameplay video, 40 s with sound (MP4)](doc/media/gameplay.mp4)
+
+| Title screen | Stage 7 | Stage 7 boss |
+|---|---|---|
+| ![Title screen with the stage select and attract demo](doc/media/title.png) | ![Stage 7 bullet patterns](doc/media/gameplay-1.png) | ![Stage 7 boss barrage](doc/media/gameplay-2.png) |
+
+Captured in Mednafen from the CD image. The gameplay clips use a capture build that auto-fires and keeps the ship
+alive, so the ship stays still.
+
 ## Project Description
 
 This repository contains the Saturn build of Noiz2sa with platform integrations for:
