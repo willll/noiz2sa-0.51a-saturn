@@ -27,6 +27,7 @@ background, so changing the colour theme only reloads palettes.
 | `buf` (`gBufStorage`) | 160x240 | HWRAM, static | The playfield. Every bullet, enemy, shot, fragment and bonus is drawn here by `drawBox()` / `drawLine()` |
 | `l1buf` | 160x240 | HWRAM, else LWRAM | Afterimage trail layer, used only with `NOIZ2SA_ENABLE_SMOKE` |
 | `lpbuf`, `rpbuf` | 80x240 each | Heap, 16-byte aligned | Side panels |
+| `sLayer` (`src/sh1_smoke.cpp`) | 80x120 | LWRAM, only with the SH-1 | The last smoke layer the CD block's SH-1 made |
 
 `buf` sits in HWRAM, on the 32-bit bus, because clearing and drawing it is the hottest
 work in a frame.
@@ -35,7 +36,11 @@ work in a frame.
 
 1. **Slave CPU prepares `buf`** (`startPlayfieldPrep()`, started after the previous
    frame's sync). It waits for the previous DMA copy, then clears `buf`, or fades
-   `l1buf` into it when trails are on, and draws the bonus stars.
+   `l1buf` into it when trails are on, or, with the SH-1 smoke, reads the SH-1's
+   smoke layer from the CD block's data port and draws it doubled into `buf`, and draws
+   the bonus stars. Before starting it the master sends the SH-1 the fragments just
+   drawn and starts the get of its last layer (`sh1SmokeBeginFrame()`), and ends that
+   get once the slave is done; the smoke shows two frames behind its fragments.
 2. **Master waits for it** (`waitPlayfieldPrep()`, bounded: a slave that never answers
    costs one frame without trails, not a hang), then draws the enemies, bullets, ship,
    shots and fragments into `buf`, and the score into the panels. The slave renders the

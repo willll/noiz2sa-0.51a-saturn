@@ -590,6 +590,7 @@ static constexpr const char *kCredits[] = {
     "*TLSF allocator", "Matthew Conte", "BSD licence", "",
     "*Ponesound driver", "ponut64", "",
     "*Ponesound-SRL,", "*SMPC backup,", "*decompression", "Maschine", "MIT licence", "",
+    "*SH-1 firmware", "CD block SH-1 demo", "LysergicWarp", "BSD licence", "",
     "*Music", "Stages 1-5:", "noiz2sa original", "", "Stages 6-10:", "",
     "Neon Techno", "Drozerix", "", "absolute xtc", "m0d", "", "wild perspective", "m0d", "",
     "Bassline Techno", "Katie Cadet", "", "Mecanum Overdrive", "Drozerix", "",

@@ -120,7 +120,7 @@ cmake --build build
 | `SRL_HIGH_RES` | ON/OFF | OFF | Enable high resolution mode |
 | `NOIZ2SA_SCREEN_DIVISOR` | 1/2/4 | 2 | Divides the original 640x480 layout: 2 gives the shipped 320x240 screen with a 160x240 playfield |
 | `NOIZ2SA_TATE` | 0/1/2 | 0 | Orientation when no options are saved: 0 normal, 1 TV turned clockwise, 2 anticlockwise |
-| `NOIZ2SA_ENABLE_SMOKE` | ON/OFF | OFF | Afterimage trails behind enemies and bonuses, faded by the slave CPU (light version, no smoke drift). Costs ~6 fps in heavy scenes on hardware (stage 12: 34.1 → 28.0) |
+| `NOIZ2SA_ENABLE_SMOKE` | ON/OFF | OFF | Afterimage trails behind enemies and bonuses, faded by the slave CPU (light version, no smoke drift). Costs ~6 fps in heavy scenes on hardware (stage 12: 34.1 → 28.0). ON also turns off the SH-1 smoke, which is otherwise on wherever the CD block runs the disc's SH-1 firmware (a Fenrir: see the README) |
 
 ### Memory Settings
 

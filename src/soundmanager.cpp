@@ -21,6 +21,7 @@
 #include "noiz2sa.h" // updateLoadingProgress
 #include "sound_factory.h"
 #include "soundmanager.h"
+#include "sh1_smoke.h"
 
 static int useAudio = 0;
 int sfxVolume = MAX_VOLUME;   // Ponesound PCM volume, 0 (mute) to MAX_VOLUME
@@ -233,6 +234,7 @@ void playMusic(int idx) {
   if (!useAudio) {
     return;
   }
+  sh1SmokeQuiesce(); // no other CD-block command during the smoke's get
   if (idx < 0 || idx >= MUSIC_NUM) {
     SRL::Logger::LogWarning("[SOUND] playMusic: Invalid index %d", idx);
     return;
@@ -260,6 +262,7 @@ void preloadChunksNow() {
   if (!useAudio) {
     return;
   }
+  sh1SmokeQuiesce(); // no other CD-block command during the smoke's get
 
 #if NOIZ2SA_ENABLE_SOUND == 1
   if (!ponesoundDriverInitialized) {
@@ -292,6 +295,7 @@ void fadeMusic() {
   if (!useAudio) {
     return;
   }
+  sh1SmokeQuiesce(); // no other CD-block command during the smoke's get
 
 #if NOIZ2SA_ENABLE_SOUND == 1
   SRL::Ponesound::CD::Stop();
@@ -303,6 +307,7 @@ void stopMusic() {
   if (!useAudio) {
     return;
   }
+  sh1SmokeQuiesce(); // no other CD-block command during the smoke's get
 
 #if NOIZ2SA_ENABLE_SOUND == 1
   SRL::Ponesound::CD::Stop();

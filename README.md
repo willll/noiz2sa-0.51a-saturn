@@ -139,6 +139,26 @@ cmake --build build
 The D-pad is not turned: up still moves the ship up the playfield. The loading screen
 is not turned.
 
+### Smoke on the CD block's SH-1 (Fenrir)
+
+Every Saturn has a third CPU, the SH-1 in the CD block. On a console whose drive is a
+Fenrir, the disc's header makes the CD block load the SH-1 firmware of
+[Sega-Saturn-CDblock-SH1-Demo](https://github.com/LysergicWarp/Sega-Saturn-CDblock-SH1-Demo)
+(`cd/data/SH1EXT.BIN`), and the game hands it the original game's smoke: the trails that
+drift and fade behind explosion fragments, at half resolution (`sh1/smoke-module.c`,
+`src/sh1_smoke.h`). Elsewhere (an optical drive, an emulator, the dev cart) the game
+finds no SH-1 firmware at boot and runs without smoke, as before.
+
+The two disc files are committed. After changing the module, rebuild them from a checkout
+of that demo whose `build.py` has run (Docker needed):
+
+```bash
+tools/build_sh1_smoke.sh ../Sega-Saturn-CDblock-SH1-Demo
+```
+
+To test without a console, run the disc in that demo's Beetle Saturn build with the
+CD-block emulator (`docker/check.py --cd-block ...`).
+
 ### Documentation
 
 - [doc/README.md](doc/README.md) - Index of all documentation
@@ -294,6 +314,28 @@ Recommended external tooling used in this project workflow:
 - [Jump to Upstream / Legacy Readme](#sym:Upstream)
 
 <a id="sym:Upstream"></a>
+## Credits
+
+The same as the title menu's CREDITS page (`kCredits` in `src/attractmanager.cpp`).
+
+| | |
+|---|---|
+| Original game | Kenta Cho, ABA Games, (c) 2002 |
+| Saturn port | willll |
+| BulletML | Kenta Cho |
+| libBulletML | shinichiro.h |
+| Based on | noiz2sa PC 0.51, the GP32 port and the colours of the noiz2sa PSP port |
+| SaturnRingLib | ReyeMe, Roberto Duarte, 7shades, willll, nemesis-saturn, jae686 (MIT licence) |
+| SGL | SEGA |
+| SaturnMathPP | Roberto Duarte (MIT licence) |
+| TLSF allocator | Matthew Conte (BSD licence) |
+| Ponesound driver | ponut64 |
+| Ponesound-SRL, SMPC backup, decompression | Maschine (MIT licence) |
+| SH-1 firmware | [Sega-Saturn-CDblock-SH1-Demo](https://github.com/LysergicWarp/Sega-Saturn-CDblock-SH1-Demo), LysergicWarp (BSD 3-Clause licence, see `sh1/LICENSE`): `cd/data/SH1EXT.BIN` is its disc extension and card firmware |
+| Music | Stages 1-5: noiz2sa original. Stages 6-10: Neon Techno (Drozerix), absolute xtc (m0d), wild perspective (m0d), Bassline Techno (Katie Cadet), Mecanum Overdrive (Drozerix), Spectrum (peak & Drozerix), Technological (Messup, Centurion_of_war), ZenoStar (Centurion_of_war); public domain and CC0, see `cd/music/CREDITS.md` |
+| Tools | GCC SH-2, CMake, Mednafen, libopenmpt |
+| With the help of | Vbt, Claude (Anthropic) |
+
 ## Upstream / Legacy Readme
 
 Upstream (original author site): http://www.asahi-net.or.jp/~cs8k-cyu/

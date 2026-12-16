@@ -11,6 +11,7 @@
  */
 #pragma once
 
+#include <stdint.h>
 #include "vector.h"
 
 typedef struct {
@@ -36,6 +37,8 @@ void addEnemyFrag(Vector *p, int mx, int my, int type);
 void addShipFrag(Vector *p);
 /** @brief Spawns fragments for a stage-clear effect. */
 void addClearFrag(Vector *p, Vector *v);
+/** @brief Writes the live fragments' boxes at half resolution: the SH-1 smoke's draw list. */
+int collectSmokeBoxes(uint8_t *dst, int max, int w, int h);
 /** @brief Returns the number of active fragments. */
 int getActiveFragCount();
 /** @brief Returns the total fragment pool capacity. */

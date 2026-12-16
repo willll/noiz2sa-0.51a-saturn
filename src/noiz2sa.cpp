@@ -22,6 +22,7 @@
 
 #include "noiz2sa.h"
 #include "screen.h"
+#include "sh1_smoke.h"
 #include "vector.h"
 #include "rand.h"
 #include "loading_anim.h"
@@ -1218,6 +1219,11 @@ int main()
   }
 
   initFirst();
+#if !NOIZ2SA_ENABLE_SMOKE
+  // Every CD file is read and no music plays yet: E0's disc check may stop the drive.
+  updateLoadingProgress("Starting the SH-1", LOAD_TITLE);
+  sh1SmokeStart();
+#endif
 
   // Allocate the foe[] pool from LWRAM once, before the first initFoes()
   // call (from initTitle()/initGame()). See allocateFoePool()'s comment in

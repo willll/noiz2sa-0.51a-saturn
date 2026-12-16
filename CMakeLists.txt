@@ -457,6 +457,7 @@ set(SOURCES_NOIZ2SA
   src/ship.cpp
   src/bonus.cpp
   src/frag.cpp
+  src/sh1_smoke.cpp
   src/clrtbl.cpp
     src/canvas.cpp
     src/canvas_palette.cpp
@@ -787,6 +788,8 @@ if(XORRISOFS_EXECUTABLE)
             -full-iso9660-filenames
             -o "${BUILD_ISO}"
             "${ASSETS_DIR}" ${ENTRYPOINT}
+        # The header names cd/data/SH1EXT.BIN, the SH-1 smoke's disc extension (src/sh1_smoke.h)
+        COMMAND python3 "${CMAKE_SOURCE_DIR}/tools/patch_sh1_extension.py" "${BUILD_ISO}"
         COMMENT "Building ISO image: ${BUILD_ISO}"
         VERBATIM
     )

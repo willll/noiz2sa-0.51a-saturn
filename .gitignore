@@ -71,3 +71,4 @@ Tests/cd_bulletml/data/0.bin
 
 # CMake writes it into the build folder
 CTestTestfile.cmake
+sh1/build/
