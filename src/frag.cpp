@@ -228,6 +228,35 @@ void drawFrags()
   }
 }
 
+/** @brief Writes each live fragment's box at half resolution, clipped to a w x h layer, as
+ *  x, y, width, height, fill colour: the SH-1 smoke's draw list (sh1_smoke.cpp). */
+int collectSmokeBoxes(uint8_t *dst, int max, int w, int h)
+{
+  int count = 0;
+  for (int i = 0; i < FRAG_MAX && count < max; i++)
+  {
+    const Frag *fr = &frag[i];
+    if (fr->cnt <= 0)
+      continue;
+    int x = (fr->pos.x - (fr->width >> 1)) >> 1, y = (fr->pos.y - (fr->height >> 1)) >> 1;
+    int bw = (fr->width + 1) >> 1, bh = (fr->height + 1) >> 1;
+    if (x < 0) { bw += x; x = 0; }
+    if (y < 0) { bh += y; y = 0; }
+    if (x + bw > w) bw = w - x;
+    if (y + bh > h) bh = h - y;
+    if (bw <= 0 || bh <= 0)
+      continue;
+    dst[0] = (uint8_t)x;
+    dst[1] = (uint8_t)y;
+    dst[2] = (uint8_t)bw;
+    dst[3] = (uint8_t)bh;
+    dst[4] = (uint8_t)fragColor[fr->spc][fr->cnt & 1][0];
+    dst += 5;
+    count++;
+  }
+  return count;
+}
+
 /** @brief Returns the number of active fragments. */
 int getActiveFragCount()
 {

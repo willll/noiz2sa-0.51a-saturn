@@ -87,6 +87,8 @@ void markPlayfieldDirty();
 void startPlayfieldPrep();
 /** @brief Master, before drawing: waits for that slave run (or does it here if none). */
 void waitPlayfieldPrep();
+/** @brief Master: waits for that slave run, if one is out, and leaves it pending. */
+void waitPlayfieldPrepIdle();
 /** @brief Master, after the trail group (foes, wakes, frags, bonuses) is drawn: keeps
  *  buf as the next frame's trail layer. Shots, ship and bullets come after, so no trails. */
 void saveTrailLayer();

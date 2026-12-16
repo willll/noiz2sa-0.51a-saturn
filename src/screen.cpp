@@ -30,6 +30,7 @@
 #include "graphics_factory.h"
 #include "canvas_palette.h"
 #include "background.h"
+#include "sh1_smoke.h"
 
 using namespace SRL::Math::Types;
 
@@ -925,7 +926,8 @@ static void preparePlayfield()
 #if NOIZ2SA_ENABLE_SMOKE
   fadeTrailIntoBuf();
 #else
-  memset(buf, 0, lyrSize);
+  if (!sh1SmokeFill(buf))
+    memset(buf, 0, lyrSize);
 #endif
 }
 
@@ -968,20 +970,15 @@ void startPlayfieldPrep()
   {
     sPlayfieldJobPrepare();
   }
+  sh1SmokeBeginFrame(); // the slave reads the SH-1's smoke layer, if a get starts
   SRL::Slave::ExecuteOnSlave(sPlayfieldPrepTask);
   sPlayfieldPrepPending = true;
 }
 
-void waitPlayfieldPrep()
+void waitPlayfieldPrepIdle()
 {
-  if (!sPlayfieldPrepPending)
-  {
-    preparePlayfield(); // first frame, or no slave run since the last draw
-    return;
-  }
-  sPlayfieldPrepPending = false;
   // Bounded so a slave that never answers costs a frame without trails, not a hang.
-  for (uint32_t spin = 0; !sPlayfieldPrepTask.IsDone(); spin++)
+  for (uint32_t spin = 0; sPlayfieldPrepPending && !sPlayfieldPrepTask.IsDone(); spin++)
   {
     if (spin > 4000000u)
     {
@@ -989,8 +986,22 @@ void waitPlayfieldPrep()
       break;
     }
   }
-  // The slave wrote buf and l1buf: drop this CPU's cached copies.
-  purgeCpuCache();
+}
+
+void waitPlayfieldPrep()
+{
+  if (!sPlayfieldPrepPending)
+  {
+    preparePlayfield(); // first frame, or no slave run since the last draw
+  }
+  else
+  {
+    waitPlayfieldPrepIdle();
+    sPlayfieldPrepPending = false;
+    // The slave wrote buf and l1buf: drop this CPU's cached copies.
+    purgeCpuCache();
+  }
+  sh1SmokeEndTransfer(); // the slave has read the SH-1's smoke layer
 }
 
 void saveTrailLayer()

@@ -18,7 +18,7 @@ Full options documented in [BUILD_GUIDE.md](BUILD_GUIDE.md). Key CMake flags:
 |------|---------|-------|
 | `SRL_MODE` | `NTSC` | `PAL` for PAL consoles |
 | `NOIZ2SA_SCREEN_DIVISOR` | `2` | Divides the original 640x480 layout: `2` is the shipped 320x240 screen; `1`/`4` are untested |
-| `NOIZ2SA_ENABLE_SMOKE` | OFF | Afterimage trails on the slave CPU (~6 fps cost in heavy scenes on hardware) |
+| `NOIZ2SA_ENABLE_SMOKE` | OFF | Afterimage trails on the slave CPU (~6 fps cost in heavy scenes on hardware); ON turns off the SH-1 smoke (`src/sh1_smoke.h`) |
 | `DEBUG` | OFF | Debug logging |
 | `HW_DEBUG` | OFF | Hardware debug mode (no CD, embedded patterns) |
 
