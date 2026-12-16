@@ -149,11 +149,12 @@ drift and fade behind explosion fragments, at half resolution (`sh1/smoke-module
 `src/sh1_smoke.h`). Elsewhere (an optical drive, an emulator, the dev cart) the game
 finds no SH-1 firmware at boot and runs without smoke, as before.
 
-The two disc files are committed. After changing the module, rebuild them from a checkout
-of that demo whose `build.py` has run (Docker needed):
+The two disc files are committed. After changing the module, rebuild `cd/data/SMOKE.BIN`
+with the demo's module kit, copied into `sh1/module-kit/` (Docker and an SH-1 GCC image
+needed, by default the demo's; `SH1_IMAGE` names another):
 
 ```bash
-tools/build_sh1_smoke.sh ../Sega-Saturn-CDblock-SH1-Demo
+tools/build_sh1_smoke.sh
 ```
 
 To test without a console, run the disc in that demo's Beetle Saturn build with the
